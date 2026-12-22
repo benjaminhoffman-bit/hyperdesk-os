@@ -29,9 +29,11 @@ CONTROL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\ufffe\uffff]")  # not allowed
 
 
 class Budget:
-    """Decompressed bytes left for one file: every part read spends from it."""
+    """Decompressed bytes left for one file: every part read spends from it. `text`: the characters a PDF's font maps
+    may still give, ten times what a model is handed because much of it is spacing that is squeezed out later."""
     def __init__(self):
         self.left = TOTAL_MAX
+        self.text = 10 * TEXT_MAX
 
     def spend(self, n: int) -> None:
         self.left -= n
@@ -66,17 +68,39 @@ def _local(tag) -> str:
     return tag.rsplit("}", 1)[-1] if isinstance(tag, str) else ""
 
 
-def _paras(root: ET.Element, kinds=("p",)) -> list[str]:
-    """Each paragraph's text: text runs joined, tabs and breaks kept."""
-    out = []
-    for p in root.iter():
-        if _local(p.tag) in kinds:
-            bits = [e.text or "" if _local(e.tag) == "t" else "\t" if _local(e.tag) == "tab" else "\n"
-                    if _local(e.tag) in ("br", "cr", "line-break") else "" for e in p.iter()]
-            if _local(p.tag) != "p" or not any(bits):  # OpenDocument puts text straight in the element
-                bits = ["".join(p.itertext())]
-            out.append("".join(bits))
-    return out
+def _paras(root: ET.Element, odf: bool = False) -> list[str]:
+    """Each paragraph's own text, tabs and line breaks kept, in one pass over the tree. A paragraph inside another (a
+    text box, a footnote) is its own entry and no longer part of the outer one too: a text box came out four times,
+    and paragraphs nested 8,000 deep took 6.5 s, four times more for twice the depth (measured 2026-11-11).
+    Word and PowerPoint keep text in <t> runs; OpenDocument (`odf`) puts it straight in the paragraph, around its
+    tab, line-break and space elements."""
+    # Still to visit: (element, the paragraph it is in, pieces of text taken when it was listed). A loop, not
+    # recursion: how deep the tree goes is the file's choice.
+    out, todo, taken = [], [(root, None, 0)], 0
+    while todo:
+        e, bits, before = todo.pop()
+        if isinstance(e, str):  # the text that follows an element inside an OpenDocument paragraph
+            bits.append(e)
+            continue
+        name = _local(e.tag)
+        # pPr: tab stops are settings, not tabs. Fallback: the old-format copy Word keeps beside <mc:Choice>, read only
+        # when the Choice just before it gave no text (a text box is in both, an emoji's character in the Fallback)
+        if name == "pPr" or name == "Fallback" and taken != before:
+            continue
+        if name == "p" or odf and name == "h":
+            bits = []
+            out.append(bits)
+        elif bits is not None:  # ponytail: <text:s text:c="8"/> reads as one space; its count if alignment ever matters
+            bits.append("\t" if name == "tab" else "\n" if name in ("br", "cr", "line-break") else
+                        " " if odf and name == "s" else "")
+        if bits is not None and e.text and (odf or name == "t"):
+            bits.append(e.text)
+            taken += 1
+        for child in reversed(e):  # last child first, so the first is taken off next
+            if odf and bits is not None and child.tail:
+                todo.append((child.tail, bits, taken))
+            todo.append((child, bits, taken))
+    return ["".join(b) for b in out]
 
 
 def office_text(p: Path, ext: str) -> str:
@@ -88,6 +112,10 @@ def office_text(p: Path, ext: str) -> str:
 
         def part(name: str) -> bytes:
             info = z.getinfo(name)
+            # Stored or deflated, as Office and OpenDocument write them. zipfile inflates a BZIP2 or LZMA member whole
+            # before the bounded read below can cut it: a 235-byte .docx took 145 MB (measured 2026-11-11)
+            if info.compress_type not in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED):
+                raise ValueError(f"{name} is packed in a way Office files are not")
             if info.file_size > PART_MAX:
                 raise ValueError(f"{name} is too big")
             with z.open(info) as f:
@@ -106,7 +134,7 @@ def office_text(p: Path, ext: str) -> str:
                                for i, n in enumerate(slides, 1))
         if ext in (".xlsx", ".xlsm"):
             return _xlsx_text(names, part)
-        return "\n".join(_paras(_xml(part("content.xml")), ("p", "h")))  # OpenDocument
+        return "\n".join(_paras(_xml(part("content.xml")), odf=True))
 
 
 def _xlsx_text(names: list[str], part) -> str:
@@ -120,10 +148,12 @@ def _xlsx_text(names: list[str], part) -> str:
     out, size = [], 0
     for i, name in enumerate(sheets):  # ponytail: sheet order by file number, not workbook.xml.rels; rels if wrong
         out.append(f"--- Sheet: {titles[i] if i < len(titles) else i + 1} ---")
-        for row in _xml(part(name)).iter():
+        # the rows straight under sheetData, where they belong: found anywhere, a row nested in a cell nested in a row
+        # was read once for each level around it (8,000 deep: 0.6 s, four times more for twice the depth, 2026-11-11)
+        for row in (r for data in _xml(part(name)) if _local(data.tag) == "sheetData" for r in data):
             if _local(row.tag) != "row":
                 continue
-            cells = {}
+            cells, width = {}, 0
             for c in row:
                 if _local(c.tag) != "c":
                     continue
@@ -132,8 +162,13 @@ def _xlsx_text(names: list[str], part) -> str:
                 value = shared[int(v)] if kind == "s" and v and v.isdigit() and int(v) < len(shared) else \
                     "".join(c.itertext()) if kind == "inlineStr" else ("TRUE" if v == "1" else "FALSE") \
                     if kind == "b" else v or ""
-                col = re.match(r"[A-Z]+", c.get("r", ""))
+                # one to three letters, as far as XFD, Excel's last column: 80,000 letters took 0.9 s in _col_index and
+                # four times more for twice as many (measured 2026-11-11). Anything else takes the next free place.
+                col = re.match(r"[A-Z]{1,3}(?=\d)", c.get("r", ""))
                 cells[_col_index(col[0]) if col else len(cells)] = value
+                width += len(value)
+                if width > TEXT_MAX:  # a model is given no more: 1,000 cells naming one 20,000-letter shared string
+                    break             # made a 20 MB line that the budget had counted once (measured 2026-11-11)
             if cells:
                 line = "\t".join(cells.get(i, "") for i in range(min(max(cells) + 1, 1000)))
                 out.append(line)
@@ -170,8 +205,11 @@ def _stream(body: bytes, budget: Budget) -> bytes | None:
     if (end := out.rfind(b"endstream")) >= 0:
         out = out[:end]
     filters = re.search(rb"/Filter\s*(\[[^\[\]]*\]|/\w+)", head)
-    try:
-        for name in re.findall(rb"/(\w+)", filters[1]) if filters else []:
+    names = re.findall(rb"/(\w+)", filters[1]) if filters else []
+    # Every stage is paid for when it is done, not only the last one's result: a stream that inflated to the cap and
+    # then failed its next filter cost 1.3 s a time and nothing from the budget (measured 2026-11-11).
+    for name in names:
+        try:
             if name in (b"FlateDecode", b"Fl"):
                 out = zlib.decompressobj().decompress(out, PART_MAX)  # bounded: never inflates past the cap
             elif name in (b"ASCII85Decode", b"A85"):
@@ -182,9 +220,16 @@ def _stream(body: bytes, budget: Budget) -> bytes | None:
                 out = bytes.fromhex((h + b"0" * (len(h) % 2)).decode())
             else:
                 return None  # pictures (DCT, JPX…) and filters we do not read
-    except (zlib.error, ValueError):
-        return None
-    budget.spend(len(out))
+        except zlib.error:
+            # Flate that breaks at its end has inflated everything before it, up to 1032 bytes for each byte read
+            # (deflate's limit) or the cap: one 18 KB stream named on 2,000 pages ran 28 s unpaid (measured 2026-11-11)
+            budget.spend(min(len(out) * 1032, PART_MAX))
+            return None
+        except ValueError:
+            return None
+        budget.spend(len(out))
+    if not names:
+        budget.spend(len(out))
     return out
 
 
@@ -199,9 +244,14 @@ def _objects(data: bytes, budget: Budget) -> dict[int, bytes]:
             first = re.search(rb"/First\s+(\d+)", body)
             nums = list(map(int, s[:int(first[1])].split())) if first else []
             pairs = list(zip(nums[0::2], nums[1::2]))
+            done = 0  # where the last object taken ends
             for j, (num, off) in enumerate(pairs):
                 end = pairs[j + 1][1] if j + 1 < len(pairs) else len(s)
-                objs.setdefault(num, s[int(first[1]) + off:int(first[1]) + end])
+                # Offsets rise, as the format says, so no two objects share bytes. Taken in any order, every pair was
+                # a copy of the whole stream: a 1.6 KB file held 100 MB with 1 MB spent (measured 2026-11-11)
+                if done <= off <= end:
+                    objs.setdefault(num, s[int(first[1]) + off:int(first[1]) + end])
+                    done = end
     return objs
 
 
@@ -210,7 +260,7 @@ def _u16(h: bytes) -> str:
     return bytes.fromhex(h.decode()).decode("utf-16-be", "replace")
 
 
-def _cmap(text: bytes) -> dict[bytes, str]:
+def _cmap(text: bytes, budget: Budget) -> dict[bytes, str]:
     m = {}
     for block in (b.split(b"endbfchar", 1)[0] for b in text.split(b"beginbfchar")[1:]):
         for src, dst in re.findall(rb"<([0-9A-Fa-f]+)>\s*<([0-9A-Fa-f]*)>", block):
@@ -218,12 +268,20 @@ def _cmap(text: bytes) -> dict[bytes, str]:
     for block in (b.split(b"endbfrange", 1)[0] for b in text.split(b"beginbfrange")[1:]):
         for lo, hi, dst in re.findall(rb"<([0-9A-Fa-f]+)>\s*<([0-9A-Fa-f]+)>\s*(<[0-9A-Fa-f]*>|\[[^\[\]]*\])", block):
             a, b, n = int(lo, 16), int(hi, 16), (max(len(lo), len(hi)) + 1) // 2  # <0> <FFFF>: 2-byte codes
-            if not 0 <= b - a <= 65535 or len(m) > 200_000:
+            # codes are 1 to 4 bytes: with 1,000-byte ones every entry's key was as long, 65 MB from a 4 KB map
+            # (measured 2026-11-11)
+            if n > 4 or not 0 <= b - a <= 65535 or len(m) > 200_000:
                 continue
             if dst.startswith(b"["):
                 for i, d in enumerate(re.findall(rb"<([0-9A-Fa-f]*)>", dst)[:b - a + 1]):
                     m[(a + i).to_bytes(n, "big")] = _u16(d)
             elif s := _u16(dst[1:-1]):
+                # A range becomes one entry per code, each its own key and string: about 100 bytes plus the text
+                # (135 measured 2026-11-11), paid from the file's budget before it is built. Unpaid, a 4 KB map that
+                # repeated <0000> <FFFF> ran 2.4 s, and one with a long text held 140 MB.
+                # ponytail: about 14 different full-range maps a file; keep ranges as (first, last, text) and look
+                # codes up in _decode if a real PDF ever needs more
+                budget.spend((b - a + 1) * (100 + len(dst)))
                 for i in range(b - a + 1):
                     m[(a + i).to_bytes(n, "big")] = s[:-1] + chr(min(ord(s[-1]) + i, 0x10FFFF))
     return m
@@ -238,14 +296,17 @@ def _unescape(s: bytes) -> bytes:
     return re.sub(rb"\\([0-7]{1,3}|.)", one, s, flags=re.S)
 
 
-def _decode(s: bytes, cmap: dict | None) -> str:
+def _decode(s: bytes, cmap: dict | None, budget: Budget) -> str:
     if not cmap:
         return s.decode("cp1252", "replace")
     width = len(next(iter(cmap)))
     out, i = [], 0
-    while i < len(s):
+    # A map may give one glyph a long text: 54 KB of PDF that drew such a glyph 50,000 times decoded to 50,000,000
+    # characters (measured 2026-11-11). So mapped text stops when the file has given all that is worth having.
+    while i < len(s) and budget.text > 0:
         key = s[i:i + width]
         out.append(cmap.get(key, "" if width > 1 else key.decode("cp1252", "replace")))
+        budget.text -= len(out[-1])
         i += width
     return "".join(out)
 
@@ -271,7 +332,10 @@ def pdf_text(data: bytes) -> str:
                 forms.setdefault(name, num)
             elif ref is not None:
                 if ref not in maps:
-                    maps[ref] = _cmap(_stream(objs.get(ref, b""), budget) or b"")
+                    text = _stream(objs.get(ref, b""), budget) or b""
+                    if text not in maps:  # also kept under its own bytes: PDF libraries (TCPDF) give every font the
+                        maps[text] = _cmap(text, budget)  # same full-range map, built and paid for once
+                    maps[ref] = maps[text]
                 fonts.setdefault(name, maps[ref])
     drawn = set()
 
@@ -307,7 +371,7 @@ def pdf_text(data: bytes) -> str:
         read.add(num)
         return _stream(objs.get(num, b""), budget)
     for i, refs in enumerate(pages, 1):
-        page = "\n".join(_show(s, fonts, form) for r in refs if (s := content(r)))
+        page = "\n".join(_show(s, fonts, form, budget) for r in refs if (s := content(r)))
         if page.strip():
             out.append(f"--- Page {i} ---\n{page.strip()}")
         if sum(map(len, out)) > TEXT_MAX:
@@ -315,7 +379,7 @@ def pdf_text(data: bytes) -> str:
     return "\n\n".join(out)
 
 
-def _show(content: bytes, fonts: dict, form, depth: int = 0) -> str:
+def _show(content: bytes, fonts: dict, form, budget: Budget, depth: int = 0) -> str:
     """The text a content stream draws (Tj, TJ, ' and \" strings, and Form XObjects it paints with Do), with a new
     line whenever the text moves to another baseline."""
     out, ops, cmap, y, last, fresh = [], [], None, 0.0, None, False
@@ -345,9 +409,10 @@ def _show(content: bytes, fonts: dict, form, depth: int = 0) -> str:
                 cmap = fonts.get(next((o for o in reversed(ops) if isinstance(o, str)), "").encode("latin-1"))
             elif op in (b"Tj", b"'", b'"'):
                 y -= 12 if op != b"Tj" else 0  # ' and ": next line first (ponytail: any leading counts as one line)
-                put("".join(_decode(o, cmap) for o in ops[-1:] if isinstance(o, bytes)))
+                put("".join(_decode(o, cmap, budget) for o in ops[-1:] if isinstance(o, bytes)))
             elif op == b"TJ":
-                put("".join(_decode(o, cmap) if isinstance(o, bytes) else " " if isinstance(o, float) and o < -200 else "" for o in ops))
+                put("".join(_decode(o, cmap, budget) if isinstance(o, bytes) else " " if isinstance(o, float) and o < -200
+                            else "" for o in ops))
             elif op in (b"Td", b"TD") and ops and isinstance(ops[-1], float):
                 y += ops[-1]
             elif op == b"Tm" and ops and isinstance(ops[-1], float):
@@ -357,7 +422,7 @@ def _show(content: bytes, fonts: dict, form, depth: int = 0) -> str:
             elif op == b"BT":
                 y, fresh = 0.0, True
             elif op == b"Do" and depth < 5 and ops and isinstance(ops[-1], str):
-                if inner := _show(form(ops[-1].encode("latin-1")), fonts, form, depth + 1):
+                if inner := _show(form(ops[-1].encode("latin-1")), fonts, form, budget, depth + 1):
                     out.append("\n" + inner + "\n")
                     last = None
             ops = []
@@ -377,7 +442,15 @@ ANY_FORMAT = "|".join(f"(?P<{k}>{w})" for k, w in FORMAT_WORDS)
 AS_OUTPUT = re.compile(rf"\b(?:an?|new|to|as|into|in)\s+(?:(?!this|that|the|my|these|those|attached|your)\w+\s+){{0,2}}?"
                        rf"(?:{ANY_FORMAT})\b", re.I)
 MAKE_VERB = re.compile(r"\b(make|create|write|generate|export|save|convert|turn|produce|draft|build|put|edit|update|"
-                       r"revise|rewrite|fix|proofread|reformat|translate|summari[sz]e)\b", re.I)
+                       r"revise|rewrite|fix|proofread|reformat|translate|summari[sz]e|correct|clean up|shorten|"
+                       r"tidy)\b", re.I)
+# A question gets an answer, not a file ("how do I convert a pdf to word?" made one, 2026-11-11); "can you make a pdf"
+# still asks for one. The same words as HyperDesk's QUESTION and REQUEST.
+ASKING = re.compile(r"\s*(?!(?:can|could|would)\s+you\b)(?:how|what|why|when|where|which|who|should|can|could|would|is|"
+                    r"are|do|does|did)\b", re.I)
+# So does a request about code: the format it names is what the code reads ("write a python script to read a pdf",
+# "fix a json parse error"). ponytail: a short word list; "write a script to read a pdf" still makes a file
+CODE = re.compile(r"\b(python|javascript|powershell|sql|regex(?:p|es)?|functions?|pars(?:e[rd]?|ing))\b", re.I)
 EDIT_THIS = re.compile(r"\b(edit|update|revise|rewrite|fix|correct|proofread|reformat|translate|clean up|shorten|tidy)\b"
                        r".*\b(this|the|my|attached|that)\s+(\w+\s+)?(file|doc|document|pdf|spreadsheet|sheet|workbook|"
                        r"resume|cv|letter|report|essay|deck|presentation|slides|csv|notes)\b", re.I | re.S)
@@ -390,13 +463,14 @@ LABEL = {"pdf": "PDF", "docx": "Word document", "xlsx": "Excel spreadsheet", "cs
 
 def wants(text: str, sources=()) -> str | None:
     """The format a request asks to have written, or None when it is not a request for a file."""
-    if not MAKE_VERB.search(text):
+    if not MAKE_VERB.search(text) or ASKING.match(text):
         return None
-    if m := AS_OUTPUT.search(text):
-        return m.lastgroup
-    if sources and EDIT_THIS.search(text):
-        return next((SAME_FORMAT[Path(s).suffix.lower()] for s in sources if Path(s).suffix.lower() in SAME_FORMAT),
-                    "docx")
+    code = CODE.search(text)  # then only "as" or "into" names the output: "save the function as a text file"
+    for m in AS_OUTPUT.finditer(text):
+        if not code or m[0].split()[0].lower() in ("as", "into"):
+            return m.lastgroup
+    if sources and EDIT_THIS.search(text):  # an attachment that is no document (app.py) is answered, not made a .docx
+        return next((SAME_FORMAT[Path(s).suffix.lower()] for s in sources if Path(s).suffix.lower() in SAME_FORMAT), None)
     return None
 
 
@@ -426,12 +500,13 @@ def clean(text: str) -> str:
 
 
 def blocks(text: str) -> list[tuple[str, str]]:
-    """Markdown, roughly: (h1|h2|h3|li|num|p, text). Tables become tab-separated lines."""
+    """Markdown, roughly: (h1|h2|h3|li|num|p, text). Tables become tab-separated lines. A paragraph keeps its line
+    breaks: joined with spaces, an address block or a source's lines the model kept ran together (2026-11-11)."""
     out, para = [], []
 
     def flush():
         if para:
-            out.append(("p", " ".join(para)))
+            out.append(("p", "\n".join(para)))
             para.clear()
     for line in text.splitlines():
         s = line.strip()
@@ -500,6 +575,17 @@ def _wrap(t: str, room: float, size: float, bold: bool) -> list[str]:
     return [*lines, line]
 
 
+# The PDF's Helvetica has cp1252 only, and anything else was written as "?". What models write most outside it gets a
+# plain stand-in (2026-11-11). Row by row: the minus sign, hyphens and arrows; comparison signs, the Greek mu (to the
+# micro sign) and check marks; ticked and empty boxes and crosses; thin spaces, and zero-width marks, which go.
+# ponytail: other scripts and emoji still come out as "?"; an embedded font if that matters
+WINANSI = str.maketrans({
+    "\u2212": "-", "\u2010": "-", "\u2011": "-", "\u2192": "->", "\u2190": "<-", "\u2194": "<->", "\u21d2": "=>",
+    "\u2265": ">=", "\u2264": "<=", "\u2260": "!=", "\u2248": "~", "\u03bc": "\xb5", "\u2713": "[x]", "\u2714": "[x]",
+    "\u2705": "[x]", "\u2611": "[x]", "\u2610": "[ ]", "\u2717": "x", "\u2718": "x", "\u274c": "x",
+    **dict.fromkeys("\u2002\u2003\u2009\u202f", " "), **dict.fromkeys("\u200b\u200c\u200d\u2060\ufeff\ufe0f", "")})
+
+
 def _pdf_str(s: str) -> bytes:
     b = s.encode("cp1252", "replace")
     return b"(" + b.replace(b"\\", b"\\\\").replace(b"(", b"\\(").replace(b")", b"\\)").replace(b"\r", b"") + b")"
@@ -511,9 +597,9 @@ def make_pdf(text: str, title: str) -> bytes:
     pages, ops, y = [], [], H - M
     for kind, t in blocks(text):
         s, bold, indent = size[kind], kind.startswith("h"), 16 if kind == "li" else 0
-        t = ("• " if kind == "li" else "") + _plain(t)
+        t = ("• " if kind == "li" else "") + _plain(t).translate(WINANSI)
         y -= s * 0.6 if bold and ops else 0
-        for line in _wrap(t, W - 2 * M - indent, s, bold):
+        for line in [w for part in t.split("\n") for w in _wrap(part, W - 2 * M - indent, s, bold)]:
             if y - s * 1.35 < M:
                 pages.append(ops)
                 ops, y = [], H - M
@@ -563,8 +649,9 @@ PKG = "http://schemas.openxmlformats.org/package/2006"
 
 def make_docx(text: str, title: str) -> bytes:
     def runs(t):
-        return "".join(f'<w:r>{"<w:rPr><w:b/></w:rPr>" if i % 2 else ""}<w:t xml:space="preserve">{_x(bit)}</w:t></w:r>'
-                       for i, bit in enumerate(re.split(r"\*\*", t)) if bit)
+        br = '</w:t><w:br/><w:t xml:space="preserve">'  # a line break inside the paragraph
+        return "".join(f'<w:r>{"<w:rPr><w:b/></w:rPr>" if i % 2 else ""}<w:t xml:space="preserve">'
+                       f'{_x(bit).replace(chr(10), br)}</w:t></w:r>' for i, bit in enumerate(re.split(r"\*\*", t)) if bit)
     style = {"h1": "Heading1", "h2": "Heading2", "h3": "Heading3"}
     body = "".join(
         f'<w:p><w:pPr><w:pStyle w:val="{style[k]}"/></w:pPr>{runs(t)}</w:p>' if k in style else
@@ -608,7 +695,9 @@ def safe_cell(v: str) -> str:
     return "'" + v if v[:1] in ("=", "+", "-", "@", "\t", "\r") and not NUMBER.fullmatch(v) else v
 
 
-NUMBER = re.compile(r"-?(?:0|[1-9]\d{0,14})(?:\.\d{1,10})?")  # 02134 and 007 stay text: leading zeros are kept
+# 02134 and 007 stay text: leading zeros are kept. ASCII: \d alone also takes Arabic-Indic and fullwidth digits, which
+# Excel does not read in a number cell
+NUMBER = re.compile(r"-?(?:0|[1-9]\d{0,14})(?:\.\d{1,10})?", re.ASCII)
 
 
 def make_csv(text: str, title: str) -> bytes:
@@ -663,7 +752,7 @@ def make_xlsx(text: str, title: str) -> bytes:
 def make_html(text: str, title: str) -> bytes:
     """Built here from the model's text, every bit escaped, behind a policy that allows no scripts at all."""
     def inline(t):
-        return re.sub(r"\*\*(.+?)\*\*", r"<strong>\1</strong>", _x(t))
+        return re.sub(r"\*\*(.+?)\*\*", r"<strong>\1</strong>", _x(t)).replace("\n", "<br>")
     parts, in_list = [], False
     for k, t in blocks(text):
         if (k == "li") != in_list:

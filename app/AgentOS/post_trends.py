@@ -78,11 +78,22 @@ def count(text):
 def load(text):
     """CSV text -> (rows, info). A row: {caption, tags, when, timed, views, account}. info names the columns read
     (captions: every caption column, the first non-empty one per row is shown, hashtags come from all) and counts the
-    rows skipped for an unreadable date or view count. Bad input: ValueError with a short message for a person."""
+    rows skipped for an unreadable date or view count. Columns are split at the character a first line sep=<character>
+    names (Excel's hint line, not the header), else at whichever of comma, semicolon and tab splits the header into most
+    cells. Bad input: ValueError with a short message for a person."""
     if len(text) > MAX_BYTES:  # characters, close enough to bytes for a CSV
         raise ValueError("That file is over 5 MB. Export a shorter date range.")
+    text = text.lstrip("\N{BYTE ORDER MARK}")
+    if "\0" in text:  # HyperDesk's page reads every file as UTF-8: UTF-16 arrives with a NUL after each letter
+        raise ValueError("That file is not plain UTF-8 text (it is UTF-16, or a spreadsheet file such as .xlsx). "
+                         "Save it as 'CSV UTF-8' in your spreadsheet app, then pick it again.")
+    head, _, rest = text.partition("\n")
     try:
-        table = list(csv.reader(io.StringIO(text.lstrip("\N{BYTE ORDER MARK}"))))
+        if hint := re.fullmatch(r"sep=([,;\t])\r?", head, re.IGNORECASE):
+            sep, text = hint[1], rest
+        else:  # the first of the three wins a tie, so a one-column file stays comma-separated
+            sep = max(",;\t", key=lambda c: len(next(csv.reader([head], delimiter=c), [])))
+        table = list(csv.reader(io.StringIO(text), delimiter=sep))
     except csv.Error as e:
         raise ValueError(f"That is not a readable CSV file ({e}).") from None
     header = table[0] if table else []
@@ -242,7 +253,9 @@ def main():
     try:
         if src.stat().st_size > MAX_BYTES:
             raise ValueError("That file is over 5 MB. Export a shorter date range.")
-        rows, info = load(src.read_text(encoding="utf-8-sig", errors="replace"))
+        data = src.read_bytes()  # UTF-16 (Excel's "Unicode text") says so in its first two bytes; the rest is UTF-8
+        utf16 = data[:2] in (b"\xff\xfe", b"\xfe\xff")
+        rows, info = load(data.decode("utf-16" if utf16 else "utf-8-sig", errors="replace"))
         out = src.with_name("post-trends.html")
         out.write_text(html(report(rows, info)), encoding="utf-8")
     except (OSError, ValueError) as e:

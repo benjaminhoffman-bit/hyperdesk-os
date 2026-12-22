@@ -18,8 +18,8 @@
       "name": "Ollama on this PC",
       "options": { "baseURL": "http://127.0.0.1:11434/v1" },
       "models": {
-        "fast": { "name": "fast (gemma4 12B, 16K)" },
-        "qwen-agent": { "name": "qwen-agent (tool calls, ~11 GB VRAM)" }
+        "fast": { "name": "fast (gemma4 12B, 16K)", "limit": { "context": 16384, "output": 4096 } },
+        "qwen-agent": { "name": "qwen-agent (tool calls, ~11 GB VRAM)", "limit": { "context": 28672, "output": 4096 } }
       }
     }
   },

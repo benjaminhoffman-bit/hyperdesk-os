@@ -42,6 +42,8 @@ def gemini_model():
 
 def ask_gemini(messages, model):
     start = time.monotonic()
+    if not a.paid_on():
+        return a.result(start, error='Paid API is switched off (the Paid API switch in the top bar), so Gemini was not asked.')
     body = {'model': model, 'messages': messages, 'stream': False, 'max_tokens': 2000}
     try:
         request = urllib.request.Request('https://generativelanguage.googleapis.com/v1beta/openai/chat/completions',

@@ -41,8 +41,9 @@ SILENCE_DB = -35  # quieter than this is silence...
 CLICK = 0.4  # ...and a sound shorter than this (a mouse click, a key) doesn't end it
 TRANSITIONS = ["fade", "dissolve", "fadeblack", "wipeleft", "slideleft", "smoothleft", "circleopen", "zoomin", "none"]
 TRANSITION_S = 0.4
-NVENC = ["-c:v", "h264_nvenc", "-preset", "p5", "-rc", "vbr", "-cq", "21", "-b:v", "0", "-profile:v", "high"]
-X264 = ["-c:v", "libx264", "-preset", "veryfast", "-crf", "20"]  # any CPU: quick, no thread cap
+LOUD = "loudnorm=I=-14:TP=-1.5:LRA=11,aresample=48000"  # what YouTube, TikTok and Reels play back at
+NVENC = ["-c:v", "h264_nvenc", "-preset", "p5", "-rc", "vbr", "-cq", "21", "-b:v", "0", "-profile:v", "high", "-pix_fmt", "yuv420p"]
+X264 = ["-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-pix_fmt", "yuv420p"]  # any CPU: quick, no thread cap
 TIME = r"\d+(?::[0-5]\d){0,2}(?:\.\d+)?s?"  # 90, 90s, 75:00, 1:30, 1:02:03.5 (not 1:75)
 NUM = r"\d+(?:\.\d+)?s?"
 STEM = 40  # of a video's name in folder and file names: a long download name would pass Windows' 260-character paths
@@ -93,6 +94,7 @@ def encoder(video: Path, vf: str) -> list:
 
 
 def clock(s: float) -> str:
+    s = round(s, 1)  # first, or 59.96 prints as 0:60.0
     return f"{int(s // 60)}:{s % 60:04.1f}"
 
 
@@ -107,8 +109,8 @@ def probe(video: Path) -> tuple[float, float, bool]:
     """Length in seconds, frame rate, and whether there is sound; exits with one line when there is no video or no
     length (not a video file, or a broken one). ffprobe's own reason goes to the console as it is."""
     info = json.loads(subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration:stream=codec_type,"
-                                      "avg_frame_rate", "-of", "json", str(video)],
-                                     stdout=subprocess.PIPE, text=True).stdout or "{}")
+                                      "avg_frame_rate", "-of", "json", str(video)], stdout=subprocess.PIPE,
+                                     text=True, encoding="utf-8", errors="replace").stdout or "{}")
     streams = info.get("streams", [])
     try:
         length = float(info.get("format", {}).get("duration", 0))
@@ -317,7 +319,7 @@ def render(video: Path, runs: list, fade: tuple[str, int], vf: str, fps: int, au
         if tail:  # the last t frames of this run into the first t of the next
             s2, _, f2 = runs[k + 1]
             d = f"{t / GRID:.4f}"
-            g = f"{chain(0, f)};{chain(1, f2)};[v0][v1]xfade=transition={name}:duration={d}:offset=0[v]"
+            g = f"{chain(0, f)};{chain(1, f2)};[v0][v1]xfade=transition={name}:duration={d}:offset=0,format=yuv420p[v]"
             g += f";[a0]atrim=duration={d}[x];[x][a1]acrossfade=d={d}[a]" if audio else ""
             todo.append((take(e - t * f, t, f) + take(s2, t, f2), g, "[v]", "[a]", t))
     for i, (inputs, graph, v, a, n) in enumerate(todo):
@@ -327,7 +329,7 @@ def render(video: Path, runs: list, fade: tuple[str, int], vf: str, fps: int, au
                 "-t", f"{n / GRID:.4f}", *enc, parts / f"{i:04d}.mov"])
     (parts / "list.txt").write_text("".join(f"file '{i:04d}.mov'\n" for i in range(len(todo))), encoding="utf-8")
     ffmpeg(["-y", "-f", "concat", "-safe", "0", "-i", parts / "list.txt", "-c:v", "copy",
-            *(["-c:a", "aac", "-b:a", "192k"] if audio else []), "-movflags", "+faststart", out])
+            *(["-af", LOUD, "-c:a", "aac", "-b:a", "192k"] if audio else []), "-movflags", "+faststart", out])
     shutil.rmtree(parts, ignore_errors=True)  # the pieces this function made a moment ago
 
 

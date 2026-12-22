@@ -34,6 +34,9 @@ const originalModelsRender = VIEWS.models.render;
 VIEWS.models.render = async function() {
   await originalModelsRender.call(this);
   if (page!=='models' || !$('#mtable')) return;
+  // Models opened twice in a row (a double-click on its row) runs this twice over one page: without this the second
+  // panel's switches did nothing, since every id here finds the first
+  $('.access-panel')?.remove();
   $('#mtable').insertAdjacentHTML('beforebegin',`<section class="access-panel" aria-labelledby="web-heading">
     <div class="eyebrow">Your local AI / Internet access</div><h2 id="web-heading">Local brains. Live information.</h2>
     <p id="web-summary" class="small muted"></p>

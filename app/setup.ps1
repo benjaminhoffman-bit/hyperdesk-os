@@ -199,7 +199,7 @@ if (-not $NoShortcuts) {
   $l = $shell.CreateShortcut("$start\Uninstall HyperDesk.lnk")
   $l.TargetPath = "$Target\Uninstall.cmd"
   $l.WorkingDirectory = $env:TEMP
-  $l.IconLocation = "$Target\AgentOS\assets\hyperdesk.ico,0"
+  $l.IconLocation = "$Target\AgentOS\assets\hyperdesk-v2.ico,0"
   $l.Description = 'Remove HyperDesk OS from this PC'
   $l.Save()
   "ok  $start\Uninstall HyperDesk.lnk"

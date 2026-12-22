@@ -1,5 +1,6 @@
 """Speech-guided editing of a saved Studio take, using existing local tools only."""
 import contextlib
+import importlib
 import json
 import math
 from pathlib import Path
@@ -182,6 +183,7 @@ def speech_gpu_check():
 def edit(rid):
     global CANCEL
     value, path, cfg = studio.read(rid), studio.folder(rid), a.load_config()
+    planner = value.pop('planner', '')  # 'claude': Ben clicked Plan with Claude & edit (this edit only)
     CANCEL = path / 'cancel-requested'
     def status(message, state='editing'):
         print(message, flush=True)
@@ -197,10 +199,22 @@ def edit(rid):
             raise ValueError('Local editor unavailable: ' + why)
         source = path / value['source']
         status('Preparing your recording…')
+        # 2026-11-11: visual review's limit was met only in observe(), after the remux (a full copy of the take) and the
+        # whole Whisper pass; both saved takes are 953 s with it on. Ask before the remux: ffprobe 9.0.2 reads the
+        # length of a fragmented MP4 that ends without its closing box, as theirs do. A browser WebM may carry none
+        # (probe raises), so ask again once the remux has given it one.
+        visual = value['brief'].get('visual', False)
+        try:
+            early = probe(source) if visual else 0
+        except ValueError:
+            early = 0
+        vision.fits(early)
         # Browser WebM may lack a final duration. Remux without changing the original.
         normalized = path / 'working.mkv'
         command([shutil.which('ffmpeg'), '-v', 'error', '-nostdin', '-y', '-i', source, '-c', 'copy', normalized])
         duration = probe(normalized)
+        if visual:
+            vision.fits(duration)
         status('Listening carefully with Whisper large-v3…')
         transcript = path / 'transcript.json'
         if why := a.local_unavailable(cfg):
@@ -212,7 +226,7 @@ def edit(rid):
                  a.ROOT / 'state' / 'whisper', transcript])
         rows = json.loads(transcript.read_text(encoding='utf-8'))['segments']
         visual_events, visual_clips = [], []
-        if value['brief'].get('visual', False):
+        if visual:
             visual_events, visual_root = vision.observe(cfg, normalized, duration, rows, value['brief'], path,
                 command, check_cancel, status, rid)
             value['visual_events'] = visual_events
@@ -224,7 +238,14 @@ def edit(rid):
         if not rows and not visual_events:
             raise ValueError('No speech was detected. Your original is saved; check the microphone or use the Video editor for visual footage.')
         keep, clips = set(), []
-        chunks = batches(rows)
+        if planner == 'claude' and rows:  # the whole transcript (text only, never media) in one paid request
+            check_cancel()
+            status('Choosing useful moments with Claude…')
+            # claude_api is Ben-only (never shipped): HyperDesk sets the planner only where it loads
+            plan = importlib.import_module('claude_api').studio_plan(rows, value['brief'], visual_events, rid)
+            keep, clips = validate_plan(plan, rows, value['brief']['seconds'])
+            check_cancel()
+        chunks = [] if planner == 'claude' else batches(rows)
         for i, chunk in enumerate(chunks):
             check_cancel()
             if why := a.local_unavailable(cfg):
@@ -248,7 +269,9 @@ def edit(rid):
             chosen, candidates = validate_plan(result['data'], chunk, value['brief']['seconds'])
             keep.update(chosen)
             clips.extend(candidates)
-        marked = [[max(0, t - 10), min(duration, t + 5)] for t in value.get('marks', [])]
+        # A mark made after the saved footage ends (a take cut short, or recovered) has nothing to protect: its span
+        # ran backwards, merge_ranges dropped it from the full edit, but as a clip it reached ffmpeg as -t -5.
+        marked = [[max(0, t - 10), min(duration, t + 5)] for t in value.get('marks', []) if t - 10 < duration]
         protected_visual = [[e['start'], e['end']] for e in visual_events if e['keep']]
         protected_visual.extend([c['start'], c['end']] for c in visual_clips)
         for span in protected_visual:
@@ -280,7 +303,8 @@ def edit(rid):
         def output(name, title, spans, lengths, reason=''):
             subtitle = Path(name).with_suffix('.vtt').name
             quality.captions(rows, spans, path / subtitle, lengths)
-            return {'file': name, 'title': title, 'seconds': probe(path / name), 'captions': subtitle, 'reason': reason}
+            return {'file': name, 'title': title, 'seconds': probe(path / name), 'captions': subtitle, 'reason': reason,
+                    'edit': stamp}
         if target in ('full', 'both'):
             name = f'edit-{stamp}.mp4'
             status('Rendering your cleaned-up video…')
@@ -298,7 +322,9 @@ def edit(rid):
                     spans = [[clip['start'], clip['end']]]
                 lengths = render(normalized, spans, path / name, vertical=True)
                 outputs.append(output(name, clip['title'], spans, lengths, clip.get('reason', 'Selected from speech or a marked moment.')))
-        value['exports'] = outputs
+        # Newest first, earlier edits after it (told apart by 'edit'): replacing the list left their files on disk
+        # where the page could neither show nor serve them. Removing an edit stays Ben's decision; nothing here does.
+        value['exports'] = outputs + value.get('exports', [])
         value['analytics'] = quality.measurements(rows, duration, full)
         # Exports are verified (probe): drop disposable intermediates only; originals and exports stay.
         with contextlib.suppress(OSError):

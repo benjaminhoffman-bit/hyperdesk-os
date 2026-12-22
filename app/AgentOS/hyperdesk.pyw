@@ -10,12 +10,15 @@ import base64
 import contextlib
 import datetime
 import hashlib
+import http.client
+import importlib
 import io
 import json
 import os
 import re
 import secrets
 import shutil
+import socket
 import struct
 import subprocess
 import sys
@@ -45,6 +48,10 @@ def crashed(kind, err, tb) -> None:
     with contextlib.suppress(OSError):
         log.parent.mkdir(exist_ok=True)
         log.write_text(text, encoding="utf-8")
+    with contextlib.suppress(Exception):  # git only, nothing from agent_os; on No (or nothing saved) the box below
+        import lastgood
+        if lastgood.offer(log.parent.parent, text):
+            return
     import ctypes
     ctypes.windll.user32.MessageBoxW(0, f"{text[-1500:]}\n\nOpen Home Base: it shows this, and {REPAIR}.",
                                      "HyperDesk could not start", 0x10)  # MB_ICONERROR
@@ -62,6 +69,7 @@ import local_web  # noqa: E402
 import file_tools  # noqa: E402
 import quick_edit  # noqa: E402
 import post_trends  # noqa: E402
+import lastgood  # noqa: E402
 
 LOCALAI, HOME = a.ROOT.parent, Path.home()
 WORKSPACE = LOCALAI / "workspace"
@@ -88,6 +96,14 @@ CHAT_ONLY = re.compile(r"abliterat|uncensor|heretic|^free", re.I)
 # Interactive sessions a project can open in a new Windows Terminal tab. Qwen Code gets `daily`, the agent model.
 SESSIONS = {"terminal": [], "claude": ["claude"], "codex": ["codex"],
             "qwen": ["ollama", "launch", "qwen", "--model", "daily", "--", "--approval-mode", "default"]}
+# What the shared build's server does, whatever asks: hiding a button never was a lock. Anything else act() refuses.
+LITE_DO = {"localweb.save", "service.start", "service.stop", "service.open", "browser.open", "folder.open", "project.open",
+           "model.load", "model.unload", "models.unload", "stop_all", "health", "approval", "voice.warm", "research",
+           "job.cancel", "job.again", "thread.delete", "gemini.save", "free.key", "free.test", "context.add",
+           "knowledge.save", "knowledge.delete", "knowledge.wrap", "video.edit", "paid.toggle"}
+# pages a build hides whose data address must not answer there either: {address: its name in hidden()}
+HIDDEN_GET = {"/api/finals": "finals", "/api/finals/file": "finals", "/api/sites": "sites", "/api/studio": "studio",
+              "/api/studio/file": "studio", "/api/usage": "activity", "/api/timeline": "activity", "/api/task": "tasks"}
 COMFY, COMFY_DIR = "http://127.0.0.1:8188", LOCALAI / "ComfyUI"
 # Video page: an ai-video-editor checkout with its own venv edits one video with AI; without it, quick_edit.py (no AI)
 VIDEO = LOCALAI / "ai-video-editor"
@@ -100,15 +116,18 @@ ANALYTICS_TASK = "SilvaDes analytics daily"
 SITES = WORKSPACE / "site-monitor"
 SITES_TASK = "Website monitor"
 SITE_ID = re.compile(r"[A-Za-z0-9_-]{1,40}")  # a sites.toml section: it names the dashboard file, so no path characters
+LEADS = WORKSPACE / "lead-finder"
+FINALS = Path(r"C:\Finals")
 FOLDERS = {"workspace": WORKSPACE, "artifacts": LOCALAI / "artifacts", "logs": a.ROOT / "logs", "AgentOS": a.ROOT,
            "LocalAI": LOCALAI, "images": COMFY_DIR / "output", "knowledge": a.ROOT / "knowledge",
            "videos": quick_edit.OUT if QUICK else VIDEO / "projects", "analytics": ANALYTICS, "sites": SITES,
-           "files": file_tools.OUT}
+           "leads": LEADS, "files": file_tools.OUT, "finals": FINALS}
 ACTIVE_DAYS = 14  # a project with agent activity this recent counts as current
 TASK_ID = re.compile(r"\d{8}-\d{6}-\d{3}")
 ASSETS = a.ROOT / "assets"  # logo, icon, fonts: served to the page without the token (nothing secret)
 KINDS = {".svg": "image/svg+xml", ".png": "image/png", ".ico": "image/x-icon", ".woff2": "font/woff2",
-         ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".webp": "image/webp", ".js": "text/javascript", ".css": "text/css"}
+         ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".webp": "image/webp", ".js": "text/javascript", ".css": "text/css",
+         ".html": "text/html; charset=utf-8"}  # assets/radio-guide.html, framed by the Crew radios page
 SIZES = {"square": (1024, 1024), "portrait": (832, 1216), "landscape": (1216, 832), "wide": (1344, 768)}  # SDXL
 VOICE_DIR = a.ROOT / "state" / "whisper"
 MAX_BODY = 16_000_000  # a voice clip or a dropped file (base64) is the largest thing the page sends
@@ -156,9 +175,14 @@ def code_stamp() -> str:
 STAMP = code_stamp()  # the code this server runs: the page and assets are read from disk on every load, Python is not
 
 
+CAPTURE = threading.Lock()
+
+
 def capture(fn, *args) -> str:
+    """What `fn` prints. One at a time: redirect_stdout swaps the whole process's stdout, so two overlapping task
+    reports got each other's lines and left sys.stdout on a dead buffer."""
     buf = io.StringIO()
-    with contextlib.redirect_stdout(buf):
+    with CAPTURE, contextlib.redirect_stdout(buf):
         fn(*args)
     return buf.getvalue()
 
@@ -235,11 +259,18 @@ def hidden(cfg: dict) -> list[str]:
     Video page is Quick edit, shown even without FFmpeg so it can say how to get it, and Analytics is Post trends)."""
     lite = "share" in cfg
     lacks = {"analytics": not lite and not (ANALYTICS / "sda.py").exists(), "images": "ComfyUI" not in a.SERVICES,
-             "sites": lite or not (SITES / "sitemon.py").exists(),
+             "sites": lite or not (SITES / "sitemon.py").exists(), "pricing": not pricing(cfg), "locations": not pricing(cfg), "radios": not pricing(cfg) or not (ASSETS / "radio-guide.html").exists(), "myapps": not myapps(cfg),
+             "leads": lite or not (LEADS / "leads.py").exists(), "finals": lite or not FINALS.is_dir(),
              "studio": lite or not shutil.which("ffmpeg"), "improve": not (a.ROOT / ".git").exists(), "updates": lite,
              "projects": lite, "tasks": lite, "activity": lite,
              "voice": "share" in cfg and not a.voice_python(),  # "share" first: Ben's 4 s poll never runs uv
-             "claude": "share" in cfg and not a.find_tool("claude")}  # Ask Claude would only fail there
+             "claude": "share" in cfg and not a.find_tool("claude"),  # Ask Claude would only fail there
+             # the paid Claude API buttons (claude_api.py, Ben-only). A file check: this runs on every status poll, and
+             # an import that failed here would stop the whole page, not just those buttons
+             "claudeapi": SHARED or lite or not (a.ROOT / "claude_api.py").exists(),
+             # the SilvaDes business pages (silvades_hub.py, never shipped): a file check too, for the same reason
+             **dict.fromkeys(("clients", "inbox", "books", "crm", "voicemail"),
+                             SHARED or lite or not (a.ROOT / "silvades_hub.py").exists())}
     return sorted(k for k, v in lacks.items() if v)
 
 
@@ -251,7 +282,8 @@ def session_cwd(path: Path) -> str:
 
 
 def git_info(path: str) -> dict | None:
-    code, out = a.run(["git", "-C", path, "status", "--porcelain=v2", "--branch"])
+    # fsmonitor off: a folder's own .git\config can name a program there, and git status would run it
+    code, out = a.run(["git", "-c", "core.fsmonitor=false", "-C", path, "status", "--porcelain=v2", "--branch"])
     if code != 0:
         return None
     info = {"branch": "", "ahead": 0, "behind": 0, "changed": 0, "commit": "", "commit_at": 0}
@@ -371,40 +403,79 @@ def timeline(limit: int = 250) -> list[tuple]:
 
 @cached(600)
 def ccusage(kind: str, report: str) -> list[dict]:
-    """ccusage's own reading of the local Claude Code / Codex logs (all sessions, not only Agent OS)."""
-    since = time.strftime("%Y%m%d", time.localtime(time.time() - 13 * 86400))
-    code, out = a.run(["ccusage", kind, report, "--offline", "--json", *(["--since", since] if report == "daily" else [])],
-                      180)
+    """ccusage's own reading of the local Claude Code / Codex logs (all sessions, not only Agent OS). Days and sessions
+    come back from the ledger, every one ever counted, so they outlive Claude Code's 30-day log cleanup."""
+    rows = a.ccusage(kind, report)
+    return rows if report == "blocks" else a.keep_usage(kind, report, rows)
+
+
+def usage_sheet() -> Path:
+    return a.ROOT / "state" / "usage_sheet.json"  # {"url": the Sheet's /exec web app, "secret": its shared secret}
+
+
+def this_pc() -> set:
+    return {n.lower() for n in (os.environ.get("COMPUTERNAME"), socket.gethostname()) if n}
+
+
+@cached(600)
+def sheet_usage() -> list[dict]:
+    """Ben's other machines' days from the shared Sheet "Claude Token Usage (all machines)", which Claude Token Tracker
+    fills on each of them: one POST (action list) to the Sheet's Apps Script web app answers every machine's rows, one
+    per machine, day, model and project. This PC's own rows are dropped: ccusage counts them already. Kept in the
+    ledger like the local counts, so an unreachable Sheet shows the last read. [] until state\\usage_sheet.json exists."""
     try:
-        data = json.loads(out)
-    except ValueError:
+        conf = json.loads(usage_sheet().read_text(encoding="utf-8"))
+        url, secret = conf["url"], conf["secret"]
+    except (OSError, ValueError, KeyError, TypeError):
         return []
-    return data.get({"daily": "daily", "session": "sessions", "blocks": "blocks"}[report]) or []
+    rows = []
+    where = urllib.parse.urlsplit(url if isinstance(url, str) else "")
+    if (where.scheme, where.hostname) == ("https", "script.google.com"):  # the secret goes to Apps Script, nowhere else
+        req = urllib.request.Request(url, json.dumps({"secret": secret, "action": "list"}).encode(),
+                                     {"Content-Type": "application/json"})
+        with contextlib.suppress(OSError, ValueError, AttributeError):
+            with urllib.request.urlopen(req, timeout=20) as r:  # urllib follows Apps Script's 302 to the answer
+                rows = json.loads(r.read(4 << 20)).get("rows") or []
+    # ponytail: "this PC" is its computer name; a tracker installed here under another name would count twice
+    me = this_pc()
+    return a.keep_usage("sheet", "daily", [
+        dict(r, key="|".join(str(r.get(k)) for k in ("machine", "date", "model", "project")),
+             totalTokens=r.get("total") or 0)
+        for r in rows if isinstance(r, dict) and r.get("machine")
+        and (str(r["machine"]).lower() not in me or r.get("project") == "Cowork")  # ccusage never sees Cowork's logs
+        and re.fullmatch(r"\d{4}-\d\d-\d\d", str(r.get("date")))])
 
 
 def usage() -> dict:
     with contextlib.closing(a.ledger()) as con:
         ledger = con.execute("select date(at), case when agent like 'local:%' then 'os_local' when agent in ('free', "
                              "'opencode') then 'os_free' else 'os_cloud' end, "
-                             "count(*) from calls where at >= date('now', 'localtime', '-13 days') group by 1, 2"
+                             "count(*) from calls group by 1, 2"
                              ).fetchall()
     days: dict[str, dict] = {}
     for day, kind, n in ledger:
         days.setdefault(day, {})[kind] = n
     parts = ("outputTokens", "inputTokens", "cacheCreationTokens", "cacheReadTokens")  # the page stacks them in this order
-    models: dict[str, list] = {}  # name -> [tool, total tokens, output tokens, API-rate USD]
+    machines: dict[str, list] = {}  # Claude Code per machine: [name, tokens, API-rate USD, last day]
+
+    def tally(name, date, tokens, usd):
+        row = machines.setdefault(name, [name, 0, 0.0, ""])
+        row[1], row[2], row[3] = row[1] + tokens, row[2] + usd, max(row[3], date)
+
     for kind in ("claude", "codex"):
         for d in ccusage(kind, "daily"):
             day = days.setdefault(d["date"], {})
             day[kind] = d.get("totalTokens", 0)
             day[f"{kind}_usd"] = round(d.get("totalCost", d.get("costUSD", 0)) or 0, 2)
+            if kind == "claude":
+                tally(socket.gethostname(), d["date"], day[kind], day["claude_usd"])
             day[f"{kind}_parts"] = [d.get(p, 0) or 0 for p in parts]
-            # Claude lists modelBreakdowns with a cost each; Codex a models dict without one
-            for m in d.get("modelBreakdowns") or [dict(v, modelName=k) for k, v in (d.get("models") or {}).items()]:
-                row = models.setdefault(m["modelName"], [kind, 0, 0, 0.0])
-                row[1] += m.get("totalTokens") or sum(m.get(p, 0) or 0 for p in parts)
-                row[2] += m.get("outputTokens", 0) or 0
-                row[3] += m.get("cost", 0) or 0
+            # [name, total tokens, output tokens, API-rate USD]; Claude lists modelBreakdowns with a cost each, Codex a
+            # models dict without one
+            day[f"{kind}_models"] = [[m["modelName"], m.get("totalTokens") or sum(m.get(p, 0) or 0 for p in parts),
+                                      m.get("outputTokens", 0) or 0, round(m.get("cost", 0) or 0, 2)]
+                                     for m in d.get("modelBreakdowns")
+                                     or [dict(v, modelName=k) for k, v in (d.get("models") or {}).items()]]
     by_dir = {e["claude_dir"]: e["name"] for e in projects() if e["claude_dir"]}
     per_project: dict[str, list] = {}
     for s in ccusage("claude", "session"):
@@ -414,10 +485,51 @@ def usage() -> dict:
         row[1] += s.get("totalTokens", 0)
         row[2] += s.get("totalCost", 0) or 0
         row[3] = max(row[3], s.get("lastActivity", ""))
+    for r in sheet_usage():  # the other machines' Claude Code, folded into the same days, models and projects
+        day, tokens, cost = days.setdefault(r["date"], {}), r.get("total") or 0, r.get("cost") or 0
+        day["claude"] = day.get("claude", 0) + tokens
+        day["claude_usd"] = round(day.get("claude_usd", 0) + cost, 2)
+        theirs = (r.get("output") or 0, r.get("input") or 0,
+                  (r.get("cacheWrite5m") or 0) + (r.get("cacheWrite1h") or 0), r.get("cacheRead") or 0)
+        day["claude_parts"] = [x + y for x, y in zip(day.get("claude_parts") or (0, 0, 0, 0), theirs)]
+        day.setdefault("claude_models", []).append([str(r.get("model")), tokens, theirs[0], round(cost, 2)])
+        tally(str(r["machine"]), r["date"], tokens, cost)
+        name = f"{r.get('project')} ({r['machine']})"
+        row = per_project.setdefault(name, [name, 0, 0.0, ""])
+        row[1], row[2], row[3] = row[1] + tokens, row[2] + cost, max(row[3], r["date"])
     return {"days": sorted(days.items(), reverse=True),
-            "models": sorted(([n, k, t, o, round(c, 2)] for n, (k, t, o, c) in models.items()), key=lambda r: -r[2]),
+            "machines": sorted(([n, t, round(c, 2), last] for n, t, c, last in machines.values()), key=lambda r: -r[1]),
             "projects": sorted(([n, t, round(c, 2), last[:10]] for n, t, c, last in per_project.values()),
                                key=lambda r: -r[1])}
+
+
+def outside(cfg: dict, since: str) -> list[tuple[str, str, str]]:
+    """Home lines from Ben's other tools, read-only: quotes with no answer or about to run out, a client site whose
+    last check failed, new leads from people asking. Each is skipped when its tool or file is missing or busy."""
+    import sqlite3
+    lines = []
+    if pricing(cfg):
+        with contextlib.suppress(OSError, ValueError, KeyError, ImportError):
+            waiting = importlib.import_module("quote_log").waiting()
+            # quiet ones first: a quote that ran out weeks ago and was never marked lost must not hold the slots
+            waiting.sort(key=lambda w: w.get("left") is not None and w["left"] < 0)
+            lines += [("warn", w["text"], "pricing") for w in waiting[:3]]
+            if len(waiting) > 3:
+                lines.append(("warn", f"{len(waiting) - 3} more quote{'s' * (len(waiting) > 4)} waiting: mark them on "
+                                      "the Pricing page", "pricing"))
+    with contextlib.suppress(Exception):  # no database yet, or one being written
+        with contextlib.closing(sqlite3.connect(f"file:{SITES / 'state' / 'monitor.db'}?mode=ro", uri=True, timeout=2)) as db:
+            # SQLite takes the bare columns from the max(ts) row: each site's latest check
+            down = [s for s, status, err, _ in db.execute("SELECT site, status, error, max(ts) FROM checks GROUP BY site")
+                    if err or not 200 <= (status or 0) < 400]
+        if down:
+            lines.append(("bad", f"Website down at the last check: {', '.join(down)}", "sites"))
+    with contextlib.suppress(Exception):
+        with contextlib.closing(sqlite3.connect(f"file:{LEADS / 'state' / 'leads.db'}?mode=ro", uri=True, timeout=2)) as db:
+            new = db.execute("SELECT count(*) FROM needs WHERE lead = 1 AND found >= ?", (since[:10],)).fetchone()[0]
+        if new:
+            lines.append(("ok", f"{new} new lead{'s' * (new > 1)}: people asking for what you do", "leads"))
+    return lines
 
 
 def digest(cfg: dict) -> dict:
@@ -441,13 +553,16 @@ def digest(cfg: dict) -> dict:
                                 "'implementer', 'repair') and at >= date('now', 'localtime') group by 1").fetchall())
         wrapped = {d.split(":")[0] for (d,) in con.execute("select detail from actions where what = 'wrapped up'")}
         # long conversations that went quiet (an hour or more) since then, never wrapped up: knowledge not yet kept
-        quiet = [(t, title) for t, title in con.execute(
-            "select coalesce(thread, id), min(coalesce(said, input)) from jobs group by 1 having count(distinct batch) "
+        quiet = [t for (t,) in con.execute(
+            "select coalesce(thread, id) from jobs group by 1 having count(distinct batch) "
             ">= 3 and max(created) >= ? and max(created) < ? order by max(created) desc",
             (since, stamp(time.time() - 3600))) if t not in wrapped]
+    titles = {t["id"]: t["title"] for t in threads()} if quiet else {}  # the sidebar's name for it: its first input
     lines = []
     cut = lambda t: t if len(t) <= 60 else t[:58].rstrip() + "…"  # noqa: E731
-    names = lambda rows, n=3: "; ".join(cut(r) for r in rows[:n]) + (f" and {len(rows) - n} more" if len(rows) > n else "")  # noqa: E731
+    def names(rows, n=3):  # the same task failing three times is named once
+        rows = list(dict.fromkeys(rows))
+        return "; ".join(cut(r) for r in rows[:n]) + (f" and {len(rows) - n} more" if len(rows) > n else "")
     if awaiting:
         lines.append(("warn", f"{len(awaiting)} task{'s' * (len(awaiting) > 1)} waiting for your merge: "
                               f"{names([t for (t,) in awaiting])}", "tasks"))
@@ -457,8 +572,9 @@ def digest(cfg: dict) -> dict:
     fixes = [f["what"] for f in improvements()["found"] if f["task"]]
     if fixes:
         lines.append(("warn", f"Self-check: {len(fixes)} fix{'es' * (len(fixes) > 1)} ready: {names(fixes, 2)}", "system"))
-    for t, title in quiet[:2]:
-        lines.append(("ok", f"Wrap up “{cut(title)}” to keep what it found", f"thread:{t}"))
+    lines += outside(cfg, since)
+    for t in quiet[:2]:
+        lines.append(("ok", f"Wrap up “{cut(titles.get(t, ''))}” to keep what it found", f"thread:{t}"))
     issues = [r[0] for r in HEALTH["results"] if r[1] != a.PASS]
     if issues:
         lines.append(("warn", f"Health: {', '.join(issues)} to look at", "system"))
@@ -604,9 +720,14 @@ def png_prompt(path: Path) -> str:
     return ""
 
 
+# What the gallery lists and serves. Not KINDS: that table also has scripts, styles and SVG for the page's own assets,
+# and a file.SVG or a .js left in ComfyUI's output was served from this app's own address (2026-11-11).
+PICTURES = {".png", ".jpg", ".jpeg", ".webp"}
+
+
 def image_paths(limit: int) -> list[Path]:
     out = COMFY_DIR / "output"
-    return sorted((p for p in out.rglob("*") if p.suffix.lower() in KINDS and p.suffix != ".svg"),
+    return sorted((p for p in out.rglob("*") if p.suffix.lower() in PICTURES),
                   key=lambda p: -p.stat().st_mtime)[:limit] if out.is_dir() else []
 
 
@@ -620,7 +741,7 @@ def image_file(name: str) -> tuple[bytes, str]:
     """One picture from ComfyUI's output folder, by its path inside that folder; nothing outside it."""
     out = (COMFY_DIR / "output").resolve()
     path = (out / urllib.parse.unquote(name)).resolve()
-    if not path.is_relative_to(out) or path.suffix.lower() not in KINDS or path.suffix == ".svg" or not path.is_file():
+    if not path.is_relative_to(out) or path.suffix.lower() not in PICTURES or not path.is_file():
         raise ValueError("no such image")
     return path.read_bytes(), KINDS[path.suffix.lower()]
 
@@ -694,7 +815,7 @@ class Voice:
         self.proc = subprocess.Popen(
             [python, str(a.ROOT / "voice.py"), "--serve", cfg.get("voice", {}).get("model", "small.en"), str(VOICE_DIR)],
             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, encoding="utf-8",
-            creationflags=HIDDEN)
+            errors="replace", creationflags=HIDDEN)
         if not self.proc.stdout.readline():  # {"ready": true} once the model is loaded
             self.proc = None
             raise ValueError("the speech model did not start")
@@ -713,9 +834,9 @@ class Voice:
             self.proc.stdin.write(json.dumps({"file": str(clip)}) + "\n")
             self.proc.stdin.flush()
             line = self.proc.stdout.readline()
-        if not line:
-            self.proc = None
-            raise ValueError("the speech worker stopped; try again")
+            if not line:  # under the lock: the next clip may already have started a new worker, which must stay known
+                self.proc = None
+                raise ValueError("the speech worker stopped; try again")
         reply = json.loads(line)
         if reply.get("error"):
             raise ValueError(f"could not transcribe: {reply['error']}")
@@ -735,7 +856,8 @@ VOICE = Voice()
 OFF_LIMITS = [HOME / ".codex", HOME / ".ollama", HOME / ".ssh", HOME / ".claude", HOME / ".qwen", LOCALAI / "open-webui",
               LOCALAI / "omniroute-data", *(Path(p) for p in map(os.environ.get, ("SystemRoot", "ProgramFiles",
                                                                                  "ProgramFiles(x86)", "ProgramData")) if p)]
-SECRET_NAME = re.compile(r"\.env(\..*)?|\.webui_secret_key|\.credentials\.json|.*\.(pem|key|pfx|p12)|id_(rsa|ed25519|ecdsa)\b.*",
+# id_rsa_backup and id_ed25519_github too, as CLAUDE_DENY's id_rsa* has it (a \b here let those through, 2026-11-11)
+SECRET_NAME = re.compile(r"\.env(\..*)?|\.webui_secret_key|\.credentials\.json|.*\.(pem|key|pfx|p12)|id_(rsa|ed25519|ecdsa).*",
                          re.I)
 # The same walls for a Claude answer: --restricted keeps its file tools inside the folders attached, these deny the
 # secrets inside them. The // anchor is needed: without it Claude Code reads a pattern relative to its working folder,
@@ -752,12 +874,36 @@ SKIP_DIRS = {"node_modules", "__pycache__", "venv", "dist", "build", "graphify-o
 TEXT_MAX = 300_000  # bytes read from one file
 CHARS_PER_TOKEN = 3  # ponytail: one rough rate for prose and code; the model's own tokenizer if routing misjudges
 REPLY_TOKENS = 2048  # kept free in a local model's context for its answer
+FILE_TOKENS = 8192  # and for the document a file job writes: its reply limit, so a reply this long was cut (run_file)
+
+
+THIS_PC = {"localhost", "--1.ipv6-literal.net",  # the names a share on this PC itself goes by (and 127.x.x.x, in real)
+           *(n.lower() for n in (os.environ.get("COMPUTERNAME"), socket.gethostname()) if n)}
+
+
+def real(p: Path) -> Path | None:
+    """`p` in its one plain spelling (C:\\folder\\file, links followed), so no other spelling walks around the walls
+    below: the extended-length and device prefixes dropped (\\\\?\\C:\\..., \\\\.\\C:\\...; resolve() keeps them, and
+    nothing then matched) and this PC's own admin shares read as the drive they are (\\\\localhost\\C$\\...,
+    \\\\127.0.0.1\\C$\\...). None: a spelling that hides where it points (a volume id, another share of this PC).
+    ponytail: this PC by its names and loopback addresses; add its LAN addresses if a share by IP ever matters."""
+    s = str(p)
+    if s[:4] in ("\\\\?\\", "\\\\.\\"):
+        s = "\\\\" + s[8:] if s[4:8].upper() == "UNC\\" else s[4:]
+        if not re.match(r"[A-Za-z]:\\|\\\\", s):
+            return None
+    if (m := re.match(r"\\\\([^\\]+)(?:\\([A-Za-z])\$(?=\\|$))?", s)) and \
+            ((host := m[1].lower().rstrip(".")) in THIS_PC or host.startswith("127.")):
+        if not m[2]:
+            return None
+        s = f"{m[2]}:\\" + s[m.end():].lstrip("\\")
+    return Path(s).resolve()
 
 
 def off_limits(p: Path) -> bool:
     """Secrets (keys, sign-ins, .env files) and Windows' own folders: no model reads them, no session opens there."""
-    p = p.resolve()
-    return bool(SECRET_NAME.fullmatch(p.name)) or any(p.is_relative_to(d) for d in OFF_LIMITS)
+    p = real(p)
+    return p is None or bool(SECRET_NAME.fullmatch(p.name)) or any(p.is_relative_to(d) for d in OFF_LIMITS)
 
 
 def attached(given) -> list[Path]:
@@ -771,7 +917,7 @@ def attached(given) -> list[Path]:
             raise ValueError(f"not found: {g}")
         if off_limits(p):
             raise ValueError(f"{p.name or p} is off limits (secrets or Windows' own files)")
-        out.append(p.resolve())
+        out.append(real(p))
     return list(dict.fromkeys(out))
 
 
@@ -787,6 +933,8 @@ def file_text(p: Path) -> str | None:
             data = f.read(TEXT_MAX)
     except OSError:
         return None
+    if data[:2] in (b"\xff\xfe", b"\xfe\xff"):  # UTF-16 by its mark (Windows PowerShell 5.1's `>`): text, NULs and all
+        return data.decode("utf-16", "replace")
     if b"\0" in data[:8192]:
         return None
     try:
@@ -845,16 +993,39 @@ def pack(paths: tuple[str, ...], room: int) -> dict:
 
 @cached(30)
 def measure(paths: tuple[str, ...]) -> tuple[int, bool, bool]:
-    """(characters of text, has pictures, has something only Claude can take) of attachments, for routing: PDF and
-    Office files, or more text than even a big room holds."""
+    """(characters of text, has pictures, has something only Claude can take) of attachments, for routing: a document
+    without a text layer (a scan), a picture past the fourth, or more text than even a big room holds. A file nobody
+    reads (a 3D model, a video, a zip) is no reason to spend a Claude call: the local model is told it was not given."""
     got = pack(paths, 400_000)
-    return len(got["text"]), bool(got["images"]), bool(got["left"])
+    return len(got["text"]), bool(got["images"]), any(
+        Path(p).suffix.lower() in file_tools.READABLE | IMAGE_EXT or file_text(Path(p)) is not None for p in got["left"])
 
 
-def ollama_open(request: urllib.request.Request, timeout: float):
+def held_by(job):
+    """An opener for one local answer's request whose socket the job holds from the moment it connects. Stop closes
+    its sending half from the HTTP thread: the server drops a request whose client went away (while it loads the
+    model, or between two tokens) and hangs up, which ends the worker's read. Stop used to close the response instead,
+    which waits for that very read: the click hung until the next token and the job kept the GPU lane.
+    2026-11-11: tried against the test's stand-in for Ollama only, not Ollama itself; on Windows shutting both halves
+    down here does not wake a blocked read, so the hang-up has to come from the server. If Ollama ever keeps such a
+    connection, Stop still returns at once and the answer ends at its next token, as it did before."""
+    class Held(http.client.HTTPConnection):
+        def connect(self):
+            super().connect()
+            job.stream = self.sock
+            if job.cancelled:  # Stop came first: nothing is sent
+                raise ConnectionAbortedError("stopped")
+
+    class Handler(urllib.request.HTTPHandler):
+        def http_open(self, req):
+            return self.do_open(Held, req)
+    return urllib.request.build_opener(urllib.request.ProxyHandler({}), Handler)  # no proxy, as a._NO_PROXY
+
+
+def ollama_open(request: urllib.request.Request, timeout: float, opener=None):
     """Ollama's own error (404: "model 'x' not found") instead of urllib's bare "HTTP Error 404: Not Found"."""
     try:
-        return a._NO_PROXY.open(request, timeout=timeout)
+        return (opener or a._NO_PROXY).open(request, timeout=timeout)
     except urllib.error.HTTPError as e:
         try:
             said = json.loads(e.read()).get("error") or e.reason
@@ -914,8 +1085,8 @@ def pick(kind: str) -> dict:
     if not PICKING.acquire(blocking=False):
         raise ValueError("a file dialog is already open (it may be behind this window)")
     try:
-        out = subprocess.run([str(PY), "-c", PICKER, kind], capture_output=True, text=True, timeout=1800,
-                             creationflags=HIDDEN).stdout
+        out = subprocess.run([str(PY), "-c", PICKER, kind], capture_output=True, text=True, errors="replace",
+                             timeout=1800, creationflags=HIDDEN).stdout
     finally:
         PICKING.release()
     paths = [Path(p) for p in json.loads(out or "[]")]
@@ -977,7 +1148,8 @@ def remember(facts: list[str]) -> None:
     """Facts Ben chose to keep: one line each, at the end of his context."""
     ctx = KNOW / "context.md"
     ctx.parent.mkdir(exist_ok=True)
-    old = ctx.read_text(encoding="utf-8") if ctx.is_file() else ""
+    # read only for its last character: a context saved as ANSI by an editor must not refuse every new fact
+    old = ctx.read_text(encoding="utf-8", errors="replace") if ctx.is_file() else ""
     with open(ctx, "a", encoding="utf-8") as f:
         f.write(("\n" if old and not old.endswith("\n") else "") + "".join(f"- {x}\n" for x in facts))
 
@@ -1072,15 +1244,22 @@ def tidy(cfg: dict) -> dict:
     have = ctx.read_text(encoding="utf-8", errors="replace").strip() if ctx.is_file() else ""
     if have.count("\n") < 3:
         raise ValueError("your context is short already")
+    # Save replaces the whole context with the draft, so a draft made from part of it, or cut short, would lose facts
+    if len(have) > 24000:  # fast's window: a longer one was drafted without its oldest part
+        raise ValueError("Your context is over 24,000 characters, more than the local model rewrites in one go. "
+                         "Shorten it by hand in the editor first.")
     if why := a.local_unavailable(cfg):
         raise ValueError(f"local models are off ({why}); try again later")
+    limit = 3000  # tokens of draft
     with gpu_now():
-        r = a.ask_local(cfg, "fast", TIDY_PROMPT.format(context=have[-24000:], who=who()), timeout=300,
-                        num_predict=3000)
+        r = a.ask_local(cfg, "fast", TIDY_PROMPT.format(context=have, who=who()), timeout=300, num_predict=limit)
     with contextlib.closing(a.ledger()) as con:
         a.record_call(con, "knowledge", "tidy", "local:fast", r, "")
     if not r["ok"] or len(str(r["data"]).strip()) < 20:
         raise ValueError(f"fast could not draft it: {(r['error'] or 'empty reply')[:300]}")
+    if (r["usage"].get("out") or 0) >= limit:  # Ollama stops at num_predict without a word: a full count is a cut draft
+        raise ValueError("The draft stopped before its end (the local model's reply limit), so it is not offered: "
+                         "saving it would drop facts. Shorten your context by hand first.")
     return {"text": r["data"].strip(), "before": len(have), "after": len(r["data"].strip())}
 
 
@@ -1107,7 +1286,8 @@ def wrapup(cfg: dict, tid: str) -> dict:
         raise ValueError("nothing to wrap up yet")
     ctx = KNOW / "context.md"
     have = ctx.read_text(encoding="utf-8", errors="replace").strip() if ctx.is_file() else ""
-    prompt = WRAP_PROMPT.format(who=who(), Who=who("The user"), context=have or "(empty)", conversation="\n\n".join(
+    # the newest 12,000 characters of the context: with 24,000 of conversation, more does not fit fast's 16K window
+    prompt = WRAP_PROMPT.format(who=who(), Who=who("The user"), context=have[-12000:] or "(empty)", conversation="\n\n".join(
         f"{who('User') if m['role'] == 'user' else 'Assistant'}: {m['content']}" for m in turns))
     with contextlib.closing(a.ledger()) as con:
         if why := a.local_unavailable(cfg):
@@ -1134,8 +1314,10 @@ def wrapup(cfg: dict, tid: str) -> dict:
 # --- one box: whatever Ben types becomes background jobs, each sent to the cheapest place that can do it, running
 # side by side in lanes: one GPU job at a time (local models and SDXL share the card's memory), a few cloud jobs, desk actions free.
 
+# A leading "photo" or "image" alone is no picture request ("photo shoot checklist for Saturday" rendered one,
+# 2026-11-11): the nouns count with "of". route_one also keeps questions out ("what paint sticks to PA6-GF parts").
 IMAGE_WORDS = re.compile(
-    r"^(image|draw|paint|sketch|picture|photo)\b|\b(draw|paint|sketch|illustrate)\b|\b(image|picture|photo|illustration)"
+    r"\b(draw|paint|sketch|illustrate)\b|\b(image|picture|photo|illustration)"
     r" of\b|\b(make|create|generate|design|render)\s+(me\s+)?an?\s+(\w+\s+)?(image|picture|photo|logo|wallpaper|poster|"
     r"icon|illustration|render|artwork)\b", re.I)
 WEB_WORDS = re.compile(
@@ -1156,6 +1338,7 @@ SPLIT = re.compile(r"\s*(?:\n+|;\s*|,?\s+(?:and then|then|and also|also|and|plus
 # "how do I start and stop ComfyUI" is a question, not a desk action: plan() keeps it whole. Start only: a trailing "?"
 # already makes open_target miss, and "start comfyui and tell me why it crashed?" is a real start.
 QUESTION = re.compile(r"^(how|what|why|when|where|which|who|should|can|could|would|is|are|do|does|did)\b", re.I)
+REQUEST = re.compile(r"^(can|could|would)\s+you\b", re.I)  # "can you draw a llama" asks for one, question word or not
 DAILY_VRAM_MIB = 13000  # gpt-oss 20B at its context; below this the quick model answers instead (measured 2026-10-04)
 LANE_OF = {"answer:local": "gpu", "image": "gpu", "answer:cloud": "cloud", "research": "cloud", "code": "cloud",
            "open": "desk", "answer:free": "free", "answer:team": "gpu", "answer:gemini": "free", "studio": "gpu",
@@ -1181,8 +1364,9 @@ def open_target(text: str) -> dict | None:
     for browser_name in BROWSERS:
         if name == browser_name.lower() and browser(browser_name):
             return {"do": "browser.open", "name": browser_name}
-    if name in FOLDERS and FOLDERS[name].exists():  # a missing one ("sites" on a shared PC) leaves the name to a project
-        return {"do": "folder.open", "name": name}
+    folder = next((k for k in FOLDERS if k.lower() == name), "")  # the typed name is lower-cased; "AgentOS" is not
+    if folder and FOLDERS[folder].exists():  # a missing one ("sites" on a shared PC) leaves the name to a project
+        return {"do": "folder.open", "name": folder}
     project = next((e for e in projects() if e["exists"] and e["name"].lower() == name), None)
     if project:
         return {"do": "project.open", "path": project["path"], "tool": {"folder": "explorer"}.get(tool, tool or "claude")}
@@ -1193,8 +1377,8 @@ def answer_route(cfg: dict, text: str, prefer: str = "auto", files: list[Path] |
                  had_files: bool = False) -> tuple[str, str, str]:
     """(route, model, why) for a question: the quick local model, the reasoning local model, or Claude.
     Attachments scale it: the smallest local model whose context window holds them (and that sees pictures, when
-    there are any), Claude past that or for files only Claude reads (PDF, Office). Each model keeps its Modelfile's
-    context size: asking Ollama for another reloads the model (26-32 s) and can spill out of VRAM.
+    there are any), Claude past that or for files only Claude reads (a scan, see measure). Each model keeps its
+    Modelfile's context size: asking Ollama for another reloads the model (26-32 s) and can spill out of VRAM.
     `had_files`: the conversation had attachments, also ones since moved (gone from `files`): run_answer refuses free
     cloud and Gemini for it, so routing must not pick them."""
     if prefer in ("team", "gemini"):
@@ -1221,8 +1405,8 @@ def answer_route(cfg: dict, text: str, prefer: str = "auto", files: list[Path] |
         fallback = "daily" if not pictures and "daily" in local else "fast"  # when nothing holds all of it
         info = {m: model_info(cfg["ollama"]["url"], m) for m in local}
         local = [m for m in local if need <= info[m][0] and (info[m][1] or not pictures)]
-        big = "PDF or Office files: Claude reads those" if only_claude else "" if local else \
-            f"about {need // 1000}K tokens, more than a local model holds"
+        big = "files this PC cannot read in full (a scan, extra pictures or very long text)" if only_claude else \
+            "" if local else f"about {need // 1000}K tokens, more than a local model holds"
     # the free cloud tier takes what would go to Claude, unless files are attached (free tiers may train on input)
     free_no = "files are attached" if files or had_files else a.free_unavailable(cfg)
     free_auto = not free_no and cfg.get("free", {}).get("auto", True)
@@ -1238,14 +1422,12 @@ def answer_route(cfg: dict, text: str, prefer: str = "auto", files: list[Path] |
         return "answer:cloud", "claude", f"local models are off ({local_no})"
     if want == "cloud" and prefer != "cloud" and free_auto:
         return "answer:free", free_model, "a deep question: free cloud (Claude if you pick it)"
-    if want == "cloud" and cloud_no and not local_no:
-        want = "local"
-        reason = f"Claude unavailable ({cloud_no})"
-    elif want == "cloud":
+    if want == "cloud" and not cloud_no:
         return "answer:cloud", "claude", "you asked for the cloud" if prefer == "cloud" else \
             f"{big}: Claude" if big else "a deep question: Claude"
-    else:
-        reason = "you asked for local" if prefer == "local" else ""
+    # Claude wanted but out (the cap, not installed): this PC if it can, else the refusal below, said at once. It used
+    # to be queued for Claude all the same when local was off too, only to fail on the cap.
+    reason = f"Claude unavailable ({cloud_no})" if want == "cloud" else "you asked for local" if prefer == "local" else ""
     if local_no:
         raise ValueError(f"nowhere to run it: {local_no}" + (f"; {cloud_no}" if cloud_no else ""))
     if not local:
@@ -1281,7 +1463,7 @@ def route_one(cfg: dict, text: str, prefer: str = "auto", files: list[Path] | tu
                 "why": f"a change in {repo}: Agent OS picks the level and the agent, ends at your merge"}
     if item := file_item(cfg, text, files):
         return item
-    if IMAGE_WORDS.search(text):
+    if IMAGE_WORDS.search(text) and (REQUEST.match(text) or not QUESTION.match(text)):  # a question gets an answer
         return {"kind": "image", "route": "image", "model": "sdxl", "why": "a picture: SDXL on this PC's GPU"}
     if WEB_WORDS.search(text):
         # local web search when it is on and a local model can run now; Auto otherwise falls through to research
@@ -1307,13 +1489,15 @@ def plan(cfg: dict, text: str, prefer: str = "auto", files: list[Path] | tuple =
     text = text.strip()
     if m := re.match(r'^(?:ask )?(gemini|local team)\s*:\s*(.+)$', text, re.I | re.S):
         prefer, text = ('gemini' if m[1].lower() == 'gemini' else 'team'), m[2]
-    if prefer == 'improve' or (prefer not in ('team', 'gemini') and re.match(r'^(?:improve|change|redesign|fix) hyperdesk\b', text, re.I)
-                               and 'improve' not in hidden(cfg)):  # no git here: typed, it is just a question
+    if "share" not in cfg and (prefer == 'improve' or prefer not in ('team', 'gemini') and re.match(
+            r'^(?:improve|change|redesign|fix) hyperdesk\b', text, re.I) and 'improve' not in hidden(cfg)):  # no git: a question
         if files:
             raise ValueError('Describe the HyperDesk change without attachments.')
         return [{'text': text, 'kind': 'code', 'route': 'code', 'model': 'agent-os',
                  'why': SELF_WHY,
                  'target': {'repo': a.ROOT.name, 'path': str(a.ROOT), 'level': '2'}}]
+    if prefer == 'improve':
+        prefer = 'auto'
     if prefer in ('team', 'gemini'):
         route, model, why = answer_route(cfg, text, prefer, files, had_files)
         return [{'text': text, 'kind': 'answer', 'route': route, 'model': model, 'why': why}]
@@ -1323,6 +1507,12 @@ def plan(cfg: dict, text: str, prefer: str = "auto", files: list[Path] | tuple =
     if len(jobs) > 1 and not explicit and (len({j["kind"] for j in jobs}) == 1 and jobs[0]["kind"] in ("answer", "code")
                                            or QUESTION.match(text) and any(j["kind"] == "open" for j in jobs)):
         jobs = [{"text": text, **route_one(cfg, text, prefer, files, had_files)}]  # "explain X and write Y": one request after all
+    # Pasted text (an email to summarize) may hold a line like "remember that ..." or "open C:\\x in claude". Someone else
+    # wrote it, so it must not act: a list of nothing but desk actions was typed as one, anything mixed is one question.
+    acts = [j for j in jobs if j["kind"] == "open"]
+    if explicit and acts and len(acts) < len(jobs) and ("\n" in text or any(
+            j["target"]["do"] in ("context.add", "project.open") for j in acts)):
+        jobs = [{"text": text, **route_one(cfg, text, prefer, files, had_files)}]
     return jobs[:6]
 
 
@@ -1360,9 +1550,9 @@ class Job:
             with contextlib.suppress(OSError, ValueError):
                 (studio.folder(self.target['recording']) / 'cancel-requested').write_text('stop', encoding='utf-8')
             return  # let the worker stop its active FFmpeg/Whisper child as well
-        with contextlib.suppress(OSError, AttributeError):  # an agent_os.py run: run_agent_os ends its whole tree
-            if self.stream:
-                self.stream.close()
+        with contextlib.suppress(OSError):  # an agent_os.py run: run_agent_os ends its whole tree
+            if self.stream:  # a local answer's socket (held_by): returns at once, and Ollama hangs up on the worker
+                self.stream.shutdown(socket.SHUT_WR)
         # a picture: run_image stops its own ComfyUI prompt (it knows the id), never another render
 
 
@@ -1393,15 +1583,24 @@ def run_job(cfg: dict, job: Job) -> None:
                 RUNNERS[job.kind](cfg, job)
             except Exception as e:  # one failed job must not take the server thread with it
                 job.error = job.error or f"{type(e).__name__}: {e}"[:600]
+                # a ValueError is a refusal, said in words; anything else is a failure the self-check needs the trace of
+                if not job.cancelled and not isinstance(e, ValueError):
+                    log_error(f"job {job.kind}:{job.route}", traceback.format_exc())
             job.seconds = time.monotonic() - job.started
+        if job.cancelled:  # Stop: whatever its runner met on the way out (a connection shut under it) is no failure
+            job.error = ""
         job.state = "cancelled" if job.cancelled else "failed" if job.error else "done"
     with contextlib.closing(a.ledger()) as con:
         con.execute("update jobs set state = ?, output = ?, error = ?, task = ?, files = ?, seconds = ? where id = ?",
                     (job.state, job.output[-20000:], job.error, job.task, json.dumps(job.files), job.seconds, job.id))
         if job.id not in JOBS:  # its conversation was deleted while this call ran: what it got back goes too
-            con.execute("update calls set data = 'null' where task in (?, ?)", (job.id, job.thread))
+            con.execute("update calls set data = 'null' where task in (?, ?, ?)",  # a research answer: under its task id
+                        (job.id, job.thread, job.task if job.kind == "research" and job.task else job.id))
             con.execute("delete from summaries where thread = ?", (job.thread,))
         con.commit()
+    if job.id not in JOBS:  # its log too: the run still had it open when the conversation was deleted
+        with contextlib.suppress(OSError):
+            job_log(job.id).unlink(missing_ok=True)
     if job.seconds > 20 and job.kind in ("answer", "image", "file") and job.state == "done":  # research and code notify already
         a.notify("Done: " + ("picture" if job.kind == "image" else "answer"), job.text)
 
@@ -1503,8 +1702,7 @@ def run_answer(cfg: dict, job: Job) -> None:
                                      data=json.dumps({"model": job.model, "stream": True, "messages": [
                                          *([{"role": "system", "content": know}] if know else []), *job.context,
                                          user]}).encode())
-    with ollama_open(request, timeout=600) as r:
-        job.stream = r
+    with ollama_open(request, 600, held_by(job)) as r:  # the job holds its socket: Stop ends this read (Job.cancel)
         for line in r:
             if job.cancelled:
                 return
@@ -1514,11 +1712,16 @@ def run_answer(cfg: dict, job: Job) -> None:
             job.output += (part.get("message") or {}).get("content", "")
 
 
+def job_log(jid: str) -> Path:
+    """An Agent OS run's whole output (the question, the answer): kept as long as its conversation is."""
+    return a.ROOT / "logs" / "jobs" / f"{jid}.txt"
+
+
 def run_agent_os(job: Job, args: list[str]) -> None:
     """research or run as an Agent OS subprocess; its output streams into the job, its task id is kept."""
     if job.cancelled:  # Stop pressed before the run started (e.g. while saving the app version)
         return
-    log = a.ROOT / "logs" / "jobs" / f"{job.id}.txt"
+    log = job_log(job.id)
     log.parent.mkdir(parents=True, exist_ok=True)
     with open(log, "w", encoding="utf-8") as sink:
         job.proc = subprocess.Popen(agent_os(*args), stdout=sink, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
@@ -1569,6 +1772,21 @@ def wait_for(lock, job: Job) -> bool:
     return True
 
 
+def start_free(cfg: dict, job: Job | None = None) -> None:
+    """OmniRoute for a no-paid run (a self-change, Test self-repair), started as run_image starts ComfyUI;
+    where its start script is gone the run goes on to this PC's model."""
+    omni = str((cfg.get('agents') or {}).get('opencode_model', '')).startswith('omniroute/')
+    if omni and 'OmniRoute' in a.SERVICES and a.free_unavailable(cfg) == 'OmniRoute is not running':
+        if job:
+            job.output = 'Starting the free cloud (OmniRoute)…'
+        act(cfg, {'do': 'service.start', 'name': 'OmniRoute'})
+        for _ in range(30):
+            if a.port_open(a.SERVICES['OmniRoute'][0]) or (job and job.cancelled):
+                break
+            time.sleep(2)
+        time.sleep(3)  # it answers a moment after the port opens
+
+
 def run_code(cfg: dict, job: Job) -> None:
     t = job.target
     if t.get('path') == str(a.ROOT):  # Agent OS on itself: free or this PC only, never a paid call
@@ -1580,15 +1798,7 @@ def run_code(cfg: dict, job: Job) -> None:
             held.callback(self_edit.LOCK.release)
             if job.cancelled:  # Stop pressed just as the lock came free
                 return
-            omni = str((cfg.get('agents') or {}).get('opencode_model', '')).startswith('omniroute/')
-            if omni and a.free_unavailable(cfg) == 'OmniRoute is not running':  # start it, as run_image does ComfyUI
-                job.output = 'Starting the free cloud (OmniRoute)…'
-                act(cfg, {'do': 'service.start', 'name': 'OmniRoute'})
-                for _ in range(30):
-                    if a.port_open(a.SERVICES['OmniRoute'][0]) or job.cancelled:
-                        break
-                    time.sleep(2)
-                time.sleep(3)  # it answers a moment after the port opens
+            start_free(cfg, job)
             # Always the GPU lane: qwen-agent (after a free reply that fails or edits nothing) and the local reviewer
             # may load during the run, so no SDXL, studio edit or local answer beside them.
             # ponytail: a self-change on the free tier then queues local jobs for its whole run; fine while they are rare
@@ -1656,9 +1866,11 @@ def run_studio(cfg: dict, job: Job) -> None:
         for m in a.get_json(cfg['ollama']['url'] + '/api/ps')['models']:
             ollama_keep(cfg, m['name'], 0)
     with logfile.open('w', encoding='utf-8') as sink:
+        # utf-8, as the other children that print into a log: on cp1252 one odd character in an error ended the edit
+        # with a second error in place of the first
         job.proc = subprocess.Popen([str(PY), str(a.ROOT / 'studio_edit.py'), rid], cwd=a.ROOT,
                                     stdout=sink, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
-                                    creationflags=HIDDEN)
+                                    creationflags=HIDDEN, env={**os.environ, 'PYTHONIOENCODING': 'utf-8'})
         job.proc.wait()
     value = studio.read(rid)
     if job.cancelled or (job.proc.returncode and value['state'] != 'failed'):
@@ -1681,16 +1893,19 @@ def run_file(cfg: dict, job: Job) -> None:
     # an earlier document's head (its "Saved …" line and opening) matters most for "now make it a pdf": keep that end
     earlier = "".join(f"\n{who('User') if m['role'] == 'user' else 'You'}: "
                       f"{m['content'][:3200] if m['role'] == 'assistant' else m['content'][-2000:]}" for m in job.context[-4:])
-    room = (window - 8192) * CHARS_PER_TOKEN - len(job.text) - len(earlier) - 2000
+    room = (window - FILE_TOKENS) * CHARS_PER_TOKEN - len(job.text) - len(earlier) - 2000
     got = pack(tuple(map(str, job.read)), max(room, 0)) if job.read else {"text": "", "left": []}
     editing = job.read if file_tools.EDIT_THIS.search(job.text) else ()
     # an edit, or a file attached to this request, needs its text; "make a pdf about X" in a talk that only had a
     # screenshot does not
     if job.read and not got["text"] and (editing or job.attach):
+        if long := [Path(p).name for p in got["left"] if file_text(Path(p)) is not None]:  # text, but past the room
+            raise ValueError(f"Too long for {job.model} to rewrite in one go (it takes about {max(room, 0):,} "
+                             f"characters here): {', '.join(long[:3])}. Attach a shorter part.")
         raise ValueError("none of the attached files has text this PC can read (a scanned PDF or a picture?)")
     job.output = f"Writing the {file_tools.LABEL[fmt]}…"
     r = a.ask_local(cfg, job.model, file_tools.prompt(fmt, job.text, got["text"], earlier), timeout=900,
-                    num_predict=8192, keep_alive=0)
+                    num_predict=FILE_TOKENS, keep_alive=0)
     with contextlib.closing(a.ledger()) as con:
         a.record_call(con, job.id, "file", "local:" + job.model, r, "")
     if job.cancelled:
@@ -1699,9 +1914,12 @@ def run_file(cfg: dict, job: Job) -> None:
         raise ValueError(r["error"][:400])
     path = file_tools.save(fmt, job.text, r["data"], editing)
     log_action("made file", str(path))
+    # Ollama stops at num_predict without a word: a full count means the file ends early, and must not read as whole
+    cut = f"\n\n**It stops before the end:** {job.model} reached its length limit while writing. Ask for the rest, " \
+          "or for the document in parts." if (r["usage"].get("out") or 0) >= FILE_TOKENS else ""
     skipped = f"\n\nNot read (too big or no text): {', '.join(Path(p).name for p in got['left'][:10])}" \
         if got["left"] else ""
-    job.output = f"Saved **{path.name}** in `{path.parent}`.{skipped}\n\n---\n\n{file_tools.clean(r['data'])[:3000]}"
+    job.output = f"Saved **{path.name}** in `{path.parent}`.{cut}{skipped}\n\n---\n\n{file_tools.clean(r['data'])[:3000]}"
 
 
 RUNNERS = {"answer": run_answer, "research": run_research, "code": run_code, "image": run_image, "open": run_open,
@@ -1890,8 +2108,10 @@ def check_health(cfg: dict) -> None:
 
     def go():
         try:
-            HEALTH["results"] = [list(r) for r in a.doctor_checks(cfg)]
-            HEALTH["at"] = a.now()
+            results = a.doctor_checks(cfg)
+            HEALTH["results"], HEALTH["at"] = [list(r) for r in results], a.now()
+            with contextlib.suppress(OSError):  # logs\doctor.txt says what the page shows
+                a.write_doctor(results)
         finally:
             HEALTH["running"] = False
     threading.Thread(target=go, daemon=True).start()
@@ -1900,6 +2120,33 @@ def check_health(cfg: dict) -> None:
 def ffmpeg_ready() -> bool:
     """Quick edit can run: ffmpeg and ffprobe on PATH or in winget's folder (found even if HyperDesk started first)."""
     return all(shutil.which(t, path=quick_edit.ffmpeg_path()) for t in ("ffmpeg", "ffprobe"))
+
+
+# Copy-protected (DRM) streams: yt-dlp refuses them, so say it here instead of in a console error.
+AUDIO_DRM = re.compile(r"(^|\.)(spotify\.com|spotify\.link|music\.apple\.com|tidal\.com|deezer\.com|music\.amazon\.[a-z.]+)$")
+
+
+def audio_refuse(url: str) -> str:
+    """Why Download audio won't take this link, or '' if yt-dlp may try it: any public https site (Ben, 2026-11-17)."""
+    try:
+        parts = urllib.parse.urlsplit(url)
+        host = (parts.hostname or "").lower()
+    except ValueError:
+        host = ""
+    if not (url.startswith("https://") and host) or "@" in parts.netloc or "\\" in url or any(c.isspace() for c in url):
+        return "Paste an https link to a song, mix or post."
+    if AUDIO_DRM.search(host):
+        return (f"{host} streams are copy-protected, so they can't be downloaded. "
+                "Paste the same song's YouTube Music, SoundCloud or Bandcamp link instead.")
+    if not a.public_address(host, parts.port or 443):  # never this PC or the local network
+        return "That address is on this PC or the local network (or does not resolve)."
+    return ""
+
+
+def yt_dlp() -> str | None:
+    """yt-dlp on PATH, or in winget's folder (on PATH only for programs started after it was installed)."""
+    found = sorted(Path(os.path.expandvars(r"%LOCALAPPDATA%\Microsoft\WinGet\Packages")).glob("yt-dlp.yt-dlp*/yt-dlp.exe"))
+    return shutil.which("yt-dlp") or (str(found[-1]) if found else None)
 
 
 def video_projects() -> list[dict]:
@@ -1915,9 +2162,16 @@ def video_projects() -> list[dict]:
             clean = {k: plan[k] for k in ("cuts", "before", "after")}
         vertical = next(d.glob("*_vertical.mp4"), None)
         youtube = (d / "timeline_youtube.fcpxml").exists() or next(d.glob("*_youtube.mp4"), None) is not None
+        clips = []  # AI highlights' clips (clips.py), newest run first, each with Ben's Keep / Drop mark
+        for run in sorted((d / "clips").glob("*/clips.json"), reverse=True)[:5]:
+            with contextlib.suppress(OSError, ValueError, KeyError, TypeError):
+                clips += [{"run": str(run.parent), "file": c["file"], "title": c.get("title", ""),
+                           "emotion": c.get("emotion", ""), "seconds": round(c["end"] - c["start"]),
+                           "rated": c.get("rated", ""), "post": c["post"] if isinstance(c.get("post"), dict) else None}
+                          for c in json.loads(run.read_text(encoding="utf-8"))["clips"] if (run.parent / c["file"]).exists()]
         out.append({"name": d.name.rsplit("-", 1)[0] if QUICK else d.name,  # Quick edit's folders end in a path hash
                     "path": str(d), "when": d.stat().st_mtime, "summary": summary, "clean": clean,
-                    "youtube": youtube, "vertical": vertical.name if vertical else ""})
+                    "youtube": youtube, "vertical": vertical.name if vertical else "", "clips": clips})
     return out
 
 
@@ -1964,9 +2218,102 @@ def site_monitor(site: str = "", with_page: bool = False) -> dict:
                     db.execute("SELECT source, ok, message FROM runs WHERE site=? AND started=?", (pick, started))]
     page = SITES / "dashboards" / f"{pick}.html"
     has_page = bool(pick) and page.exists()
-    return {"sites": sites, "site": pick, "task": task_info(SITES_TASK), "runs": runs, "synced": started,
+    quick = []
+    with contextlib.suppress(OSError, ValueError):  # sitedash writes it with the dashboards: every site's quick-view numbers
+        quick = json.loads((SITES / "dashboards" / "summary.json").read_text(encoding="utf-8")).get("sites", [])
+    return {"sites": sites, "site": pick, "quick": [q for q in quick if q.get("id") in ids], "task": task_info(SITES_TASK), "runs": runs, "synced": started,
             "ready": (SITES / "sitemon.py").exists(), "dashboard": page.stat().st_mtime if has_page else 0,
             "command": RUNNER.state(), **({"html": page.read_text(encoding="utf-8")} if with_page and has_page else {})}
+
+
+def paid() -> dict:
+    """The top bar's Paid API pill and Activity's Paid API table: the switch (a.paid_on), what Ben's own API keys were
+    billed this month, and whether a call is out right now. Three things here are paid API: the lead finder's Claude
+    look-ups (their cost is in its enrich_batch table), HyperDesk's own Claude API buttons (claude_api.py: ledger rows
+    'api:<model>' with their cost) and Gemini direct (counted, priced only in Ben's Google project)."""
+    month, batches = time.strftime("%Y-%m"), []
+    with contextlib.suppress(Exception):  # no lead finder, no look-up yet, or its database mid-write
+        import sqlite3
+        db = sqlite3.connect(f"file:{LEADS / 'state' / 'leads.db'}?mode=ro", uri=True, timeout=2)
+        with contextlib.closing(db):
+            batches = [{"sent": s, "count": n, "ended": e, "usd": c or 0} for s, n, e, c in db.execute(
+                "SELECT sent, count, ended, cost FROM enrich_batch ORDER BY sent DESC LIMIT 20")]
+    with contextlib.closing(a.ledger()) as con:
+        gemini = con.execute("select count(*), max(at) from calls where agent like '%gemini%' and at >= ?", (month,)).fetchone()
+        api = con.execute("select count(*), coalesce(sum(cost_est_usd), 0), max(at) from calls where agent like 'api:%' "
+                          "and at >= ?", (month,)).fetchone()
+    asking = bool((cl := sys.modules.get("claude_api")) and cl.BUSY)  # a Claude API button's request is out now
+    return {"on": a.paid_on(), "usd": round(sum(b["usd"] for b in batches if b["sent"].startswith(month)) + api[1], 2),
+            "out": asking or any(not b["ended"] for b in batches), "batches": batches, "gemini": gemini[0],
+            "gemini_last": gemini[1] or "", "claude": api[0], "claude_usd": round(api[1], 2), "claude_last": api[2] or "",
+            "keys": [name for name, file in (("Claude API (lead look-ups, HyperDesk)", LEADS / "state" / "anthropic.key"),
+                                             ("Gemini", assistant_modes.GEMINI_KEY)) if file.is_file()]}
+
+
+def finals() -> list[dict]:
+    """The Animations page: each subfolder of FINALS is a section, its videos newest first, each with the version and
+    last change finals.py recorded in versions.json."""
+    out, versions, spent = [], final_log("versions.json", {}), video_tokens().get("videos") or {}
+    number = lambda p: (int(m[0]) if (m := re.match(r"\d+", p.name)) else 999, p.name)  # "10 ..." after "9 ...", as Explorer sorts
+    for folder in sorted((p for p in FINALS.iterdir() if p.is_dir()), key=number) if FINALS.is_dir() else []:
+        items = sorted((f for f in folder.iterdir() if f.suffix.lower() in VIDEO_TYPES), key=lambda f: -f.stat().st_mtime)
+        if items:
+            out.append({"name": re.sub(r"^\d+\s+", "", folder.name), "items": [
+                {"name": f.stem, "path": f"{folder.name}/{f.name}", "mb": round(f.stat().st_size / 1e6, 1),
+                 "date": time.strftime("%Y-%m-%d", time.localtime(f.stat().st_mtime)),
+                 "v": versions.get(f"{folder.name}/{f.name}", {}).get("v", 0),
+                 "changed": versions.get(f"{folder.name}/{f.name}", {}).get("changed", 0),
+                 "tokens": spent.get(f"{folder.name}/{f.name}", [0, 0])[0],  # Claude Code's, as video_tokens.py counts them
+                 "usd": spent.get(f"{folder.name}/{f.name}", [0, 0])[1]} for f in items]})
+    return out
+
+
+COUNTING = threading.Lock()  # one count of the videos' tokens at a time
+
+
+def video_tokens() -> dict:
+    """video_tokens.py's last count: {"videos": {final: [tokens, USD at API list price]}, "unpriced": [models]}; {}
+    before the first one."""
+    with contextlib.suppress(OSError, ValueError):
+        data = json.loads((a.ROOT / "state" / "video_tokens.json").read_text(encoding="utf-8"))
+        if isinstance(data, dict):
+            return data
+    return {}
+
+
+def count_tokens(wait: float = 2) -> bool:
+    """Start video_tokens.py (Ben-only: it reads his Claude Code logs) unless a count is running, and give it a moment:
+    with nothing new it takes under a second, the first time or after a new final about a minute. True while it is
+    still counting, so the page can say its numbers are the last count's."""
+    script = a.ROOT / "video_tokens.py"
+    if not script.exists():
+        return False
+
+    def go():
+        if COUNTING.acquire(blocking=False):
+            try:
+                a.run([str(PY), str(script)], 900, cwd=LOCALAI)
+            finally:
+                COUNTING.release()
+    thread = threading.Thread(target=go, daemon=True)
+    thread.start()
+    thread.join(wait)
+    return COUNTING.locked()
+
+
+def final_log(name: str, empty):
+    """finals.py's versions.json or changes.json; empty while it has not written one (or mid-write)."""
+    with contextlib.suppress(OSError, ValueError):
+        return json.loads((FINALS / name).read_text(encoding="utf-8"))
+    return empty
+
+
+def final_file(name: str) -> Path:
+    """One video inside FINALS by its 'folder/file' path; nothing outside it."""
+    path = (FINALS / urllib.parse.unquote(name)).resolve()
+    if not path.is_relative_to(FINALS.resolve()) or path.suffix.lower() not in VIDEO_TYPES or not path.is_file():
+        raise ValueError("no such video")
+    return path
 
 
 def analytics(with_page: bool = False) -> dict:
@@ -2023,6 +2370,8 @@ def act(cfg: dict, body: dict) -> str:
     """Every button on the page ends up here. Inputs are checked against what exists; nothing goes through a shell
     except `start` for the service scripts, whose names come from SERVICES. Returns a message for the page."""
     do = body.get("do", "")
+    if "share" in cfg and do not in LITE_DO:
+        raise ValueError("That is not part of this build")
     if do == 'localweb.save':
         value = local_web.save(body.get('settings'))
         log_action('local model internet access', json.dumps(value))
@@ -2063,7 +2412,8 @@ def act(cfg: dict, body: dict) -> str:
     if do == "project.open":  # a project, or any folder Ben names: the session asks him before each change
         path, tool = str(body.get("path", "")), body.get("tool", "")
         known = {e["path"] for e in projects() if e["exists"]} | {str(WORKSPACE)}
-        if path not in known and not (Path(path).is_absolute() and Path(path).is_dir() and not off_limits(Path(path))):
+        # off limits also for a known project: an agent's own records can name a folder a session once ran in (~\.claude)
+        if off_limits(Path(path)) or path not in known and not (Path(path).is_absolute() and Path(path).is_dir()):
             raise ValueError("not a folder on this PC (or off limits: secrets, Windows' own folders)")
         if tool == "explorer":
             subprocess.Popen(["explorer", path])
@@ -2073,12 +2423,23 @@ def act(cfg: dict, body: dict) -> str:
         if tool == "qwen" and (game := a.game_running(cfg)):
             raise ValueError(f"game running ({game}): no local model loads now")
         wt = a.find_tool("wt")
+        # Windows Terminal splits its arguments at ";" and cmd reads & | < > ^ % as its own, quoted or not by Popen:
+        # a folder named "a;calc.exe" or "R&D" would run part of its name as a command
+        if odd := sorted(set(path) & set(";" if wt else "&|<>^%")):
+            raise ValueError(f"This folder's name has {' '.join(odd)} in it, which the terminal would read as a command. "
+                             "Open it in Explorer, or rename the folder.")
         title = f"{tool} - {Path(path).name}"
         command = [*SESSIONS[tool], *(["--add-dir", str(KNOW), "--append-system-prompt-file", str(session_brief())]
                                       if tool == "claude" else [])]  # Claude starts knowing Ben's knowledge folder
-        session = ["cmd", "/k", *command] if command else []
-        subprocess.Popen([wt, "-d", path, "--title", title, *session] if wt else
-                         ["cmd", "/c", "start", title, "/D", path, "cmd", "/k", *command])
+        # The tool by its full path, and cmd told not to look in the folder it opens: cmd tries the current folder before
+        # PATH, so a claude.cmd (or the node.exe its shim calls) planted in a downloaded project would run instead.
+        if command and not (exe := a.find_tool(command[0])):
+            raise ValueError(f"{command[0]} is not installed on this PC")
+        cmd, safe = ENV(r"%SystemRoot%\System32\cmd.exe"), "NoDefaultCurrentDirectoryInExePath=1"
+        run = ["call", exe, *command[1:]] if command else []
+        subprocess.Popen([wt, "-d", path, "--title", title, *([cmd, "/k", "set", safe + "&", *run] if run else [])] if wt else
+                         [cmd, "/c", "start", title, "/D", path, cmd, "/k", *run],
+                         env={**os.environ, **dict([safe.split("=")])})  # a Terminal already open keeps its own: hence set
         log_action("opened session", f"{tool} in {path}")
         return f"Opened {tool} in {path}"
     if do in ("model.load", "model.unload"):
@@ -2099,6 +2460,13 @@ def act(cfg: dict, body: dict) -> str:
         log_action("stopped all AI")
         subprocess.Popen(f'cmd /c start "Stop AI" "{script}"', cwd=LOCALAI, creationflags=HIDDEN)
         return "Stopping all AI. HyperDesk closes too; nothing comes back until you open it or Start AI."
+    if do in ("screen.start", "screen.stop"):  # one-click OBS recording, gaming or 3D (Ben-only: screenrec is HOME)
+        if not (a.ROOT / "screenrec.py").is_file():
+            raise ValueError("screen recording is not in this build")
+        rec = importlib.import_module("screenrec")
+        said = rec.start(str(body.get("mode", ""))) if do == "screen.start" else rec.stop()
+        log_action("screen recording", said)
+        return said
     if do == "health":
         check_health(cfg)
         return "Checking health"
@@ -2158,15 +2526,27 @@ def act(cfg: dict, body: dict) -> str:
         for j in [j for j in list(JOBS.values()) if j.thread == tid]:
             j.cancel()
             JOBS.pop(j.id, None)
-        copies = {Path(p).parent for j in thread_jobs(tid) for p in j["attach"] if Path(p).parent.parent == UPLOADS}
+        rows = thread_jobs(tid)
+        copies = {Path(p).parent for j in rows for p in j["attach"] if Path(p).parent.parent == UPLOADS}
         with contextlib.closing(a.ledger()) as con:  # the calls' content goes too; their counts stay for cap and usage
+            # also a research answer, which agent_os records under the run's own task id. The tasks rows stay, and a
+            # code task whole (what its agents reported too): the Tasks page, Apply update and Discard work from them.
             con.execute("update calls set data = 'null' where task = ? or task in (select id from jobs where "
-                        "coalesce(thread, id) = ?)", (tid, tid))
+                        "coalesce(thread, id) = ? union select task from jobs where coalesce(thread, id) = ? and "
+                        "kind = 'research' and task != '')", (tid, tid, tid))
+            # Activity's "do" line held each input's first 160 characters for good. ponytail: found by its text and
+            # time (actions has no thread column): the same input typed in two conversations within a minute loses both
+            for said, at in {(j["said"], j["created"]) for j in rows}:
+                con.execute("delete from actions where what = 'do' and instr(detail, ?) = 1 and at between ? and "
+                            "datetime(?, '+60 seconds')", (f"{said[:160]} -> ", at, at))
             con.execute("delete from jobs where coalesce(thread, id) = ?", (tid,))
             con.execute("delete from summaries where thread = ?", (tid,))
             con.commit()
         for folder in copies:  # the copies of files dropped into it; Ben's own files stay where they are
             shutil.rmtree(folder, ignore_errors=True)
+        for j in rows:  # and each Agent OS run's log; one still running has it open, and removes it as it ends (run_job)
+            with contextlib.suppress(OSError):
+                job_log(j["id"]).unlink(missing_ok=True)
         log_action("deleted conversation", tid)
         return "Conversation deleted"
     if do == 'gemini.save':
@@ -2206,7 +2586,7 @@ def act(cfg: dict, body: dict) -> str:
         if kind != "context" and old.lower() != name.lower() and path.exists():  # new or renamed onto another note
             raise ValueError(f"there is already a {kind[:-1]} named {path.stem}: pick another name")
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(text, encoding="utf-8")
+        a.write_atomic(path, text)  # whole or not at all: written in place, a kill mid-write left the only copy cut
         if kind != "context" and old and old.lower() != name.lower():  # renamed (Windows names ignore case)
             note_path(kind, old).unlink(missing_ok=True)
         log_action("saved note", f"{kind} {name}".strip())
@@ -2227,7 +2607,7 @@ def act(cfg: dict, body: dict) -> str:
             name = next(n for n in (base, *(f"{base} {i}" for i in range(2, 100))) if not note_path("handoffs", n).exists())
             path = note_path("handoffs", name)
             path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text(f"# {title or 'Handoff'}\n\n{text}\n", encoding="utf-8")
+            a.write_atomic(path, f"# {title or 'Handoff'}\n\n{text}\n")
             saved.append(f"handoff “{name}”")
         if facts:
             remember(facts)
@@ -2237,7 +2617,10 @@ def act(cfg: dict, body: dict) -> str:
         return "Saved " + " and ".join(saved) if saved else "Nothing to save"
     commands = {"update": ("update", agent_os("update")), "update_check": ("update check", agent_os("update", "--check")),
                 "smoke": ("smoke test", agent_os("smoke")), "bench": ("local bench", agent_os("bench")),
-                "improve": ("self-check", agent_os("improve"))}
+                "improve": ("self-check", agent_os("improve")),
+                # Test self-repair: the free tier, opencode on it and on qwen-agent, a local review; no paid call
+                "selftest": ("self-repair test", agent_os("smoke", "--no-paid")),
+                "merge.abort": ("put back a half-applied update", agent_os("merge", "abort"))}
     if do == "improve.fix":  # one finding of the last self-check, as an Agent OS task on Agent OS itself: Ben merges
         imp = improvements()
         found = imp["found"]
@@ -2257,7 +2640,49 @@ def act(cfg: dict, body: dict) -> str:
         job = submit(cfg, task, item, said=f"Improve: {found[i]['what']}")
         return f"Started: {found[i]['what']} (conversation {job.thread})"
     if do in commands:  # smoke and bench load each local model in turn: they hold the GPU lane like a job
-        return (gpu_runner if do in ("smoke", "bench") else RUNNER.start)(*commands[do]) or f"Started {commands[do][0]}"
+        if do == "selftest":  # the test meets what Fix meets: OmniRoute started first, under the GPU lane
+            return gpu_runner(*commands[do], before=lambda: start_free(cfg)) or f"Started {commands[do][0]}"
+        gpu = do in ("smoke", "bench")
+        return (gpu_runner if gpu else RUNNER.start)(*commands[do]) or f"Started {commands[do][0]}"
+    if do in ("card.plan", "card.sort"):  # a drone card sorted by card_ingest.py: the plan first, then Ben's click
+        folder = Path(str(body.get("path", "")).strip().strip('"'))
+        if not (folder.is_absolute() and folder.is_dir()) or off_limits(folder):
+            raise ValueError("Pick the card's folder (a drive like E:\\ or a copied DCIM folder).")
+        script = needed(a.ROOT / "card_ingest.py")  # Ben-only: not in the shared build
+        cmd = [str(PY), str(script), str(folder), *(["--apply"] if do == "card.sort" else [])]
+        return RUNNER.start(f"card {'sort' if do == 'card.sort' else 'plan'}", cmd) or \
+            ("Sorting the card: follow it in the console" if do == "card.sort" else "Planning: what would go where is in the console")
+    if do == "audio.get":  # a post's soundtrack via yt-dlp, always saved as WAV (Ben, 2026-11-16)
+        url = str(body.get("url", "")).strip()
+        if why := audio_refuse(url):
+            raise ValueError(why)
+        if not (ytdlp := yt_dlp()) or not ffmpeg_ready():
+            raise ValueError("Needs yt-dlp and FFmpeg: run  winget install yt-dlp.yt-dlp Gyan.FFmpeg  then reopen HyperDesk.")
+        out = WORKSPACE / "audio"
+        out.mkdir(exist_ok=True)
+        ff = shutil.which("ffmpeg", path=quick_edit.ffmpeg_path())
+        cmd = [ytdlp, "--no-playlist", "-f", "bestaudio/best", "-x", "--audio-format", "wav",
+               "--ffmpeg-location", str(Path(ff).parent), "-P", str(out), "-o", "%(uploader).40B - %(title).80B [%(id)s].%(ext)s",
+               "--", url]  # -- so a link can never be read as a flag
+        return RUNNER.start("audio download", cmd) or f"Downloading the audio into {out}: follow it in the console"
+    if do in ("clip.play", "clip.rate"):  # an AI highlights clip: watch it, or Ben's Keep / Drop that teaches the picker
+        run, name = Path(str(body.get("run", ""))), str(body.get("file", ""))
+        projects_dir = FOLDERS["videos"].resolve()
+        if not (run.is_absolute() and run.resolve().parent.parent.parent == projects_dir and run.parent.name == "clips"
+                and re.fullmatch(r"[\w .()'-]+\.mp4", name) and (run / name).is_file()):
+            raise ValueError("not a clip made by AI highlights")
+        if do == "clip.play":
+            os.startfile(run / name)  # the default video player
+            return f"Playing {name}"
+        verdict, note = str(body.get("verdict", "")), str(body.get("note", ""))[:300]
+        if verdict not in ("keep", "drop", "clear"):
+            raise ValueError("mark it keep, drop or clear")
+        code, out = a.run([str(VIDEO / ".venv" / "Scripts" / "python.exe"), str(VIDEO / "clips.py"), "--rate", str(run),
+                           name, verdict, note], 30)
+        if code:
+            raise ValueError(out.strip()[-300:] or "could not save the mark")
+        log_action("clip mark", f"{verdict} {name}")
+        return out.strip().splitlines()[-1]
     if do == "video.edit":  # one video through ai-video-editor (a clean-up cut, or the AI's highlights) or Quick edit
         if any(j.route == 'studio' and j.state in ('running', 'queued') for j in list(JOBS.values())):
             raise ValueError('Wait for the recording studio edit to finish first.')
@@ -2290,6 +2715,12 @@ def act(cfg: dict, body: dict) -> str:
             raise ValueError(f"game running ({game}): the video AI needs about 9 GB of VRAM")
         if RUNNER.busy():  # checked before any model is unloaded
             return f"Busy: wait for “{RUNNER.title}” to finish."
+        # Claude picks and judges the vertical clips' moments (transcript text out): a YouTube-only edit makes none
+        paid_pick = body.get("claude") is True and cut == "highlights" and target != "youtube"
+        if paid_pick and not (cl := claude(cfg)):
+            raise ValueError("The Claude API is not set up on this PC.")
+        if paid_pick and (why := cl.unavailable()):
+            raise ValueError(why)
 
         def unload():  # a chat model in VRAM would starve the AI
             with contextlib.suppress(OSError, ValueError, KeyError):
@@ -2298,7 +2729,7 @@ def act(cfg: dict, body: dict) -> str:
         cmd = [str(py), str(VIDEO / "silvades_edit.py"), str(video), "--for", target, "--seconds", seconds,
                "--frame", frame, *(["--highlights"] if cut == "highlights" else []),
                *([f"--directions={directions}"] if directions else []),  # = so a leading "-" isn't read as a flag
-               *(["--fresh"] if body.get("fresh") is True else [])]
+               *(["--fresh"] if body.get("fresh") is True else []), *(["--claude"] if paid_pick else [])]
         title = f"video {video.name}"
         return (gpu_runner(title, cmd, unload) if ai else RUNNER.start(title, cmd)) or \
             f"Editing {video.name}: follow it in the console"
@@ -2325,6 +2756,15 @@ def act(cfg: dict, body: dict) -> str:
             raise ValueError("no dashboard yet: press Check now")
         os.startfile(page)
         return "Opening the dashboard"
+    if do == "sites.report":  # the client's PDF, from what's stored: fetches nothing, sends nothing, opens when done
+        site, note = str(body.get("site", "")), str(body.get("note", "")).strip()
+        days = str(body.get("days", "30"))
+        if not SITE_ID.fullmatch(site) or days not in ("7", "30", "90") or len(note) > 800:
+            raise ValueError("Pick a site and a period; keep the note under 800 characters")
+        if not (SITES / "sitereport.py").exists():
+            raise ValueError(f"site-monitor is not in {WORKSPACE}")
+        return RUNNER.start("sites report", [str(PY), str(SITES / "sitereport.py"), site, "--days", days, f"--note={note}", "--open"]) or \
+            "Making the report: it opens when it's ready"
     if do == "sites.add":  # sitemon.py writes the sites.toml section; nothing is fetched until Check now
         url, name = str(body.get("url", "")).strip(), " ".join(str(body.get("name", "")).split())
         if len(url) > 200 or not re.fullmatch(r"(https?://)?[A-Za-z0-9.-]+\.[A-Za-z]{2,}(:\d{1,5})?(/[^\s]*)?", url):
@@ -2338,6 +2778,15 @@ def act(cfg: dict, body: dict) -> str:
             raise ValueError(out.strip()[-300:] or "the site could not be added")
         log_action("website monitor", f"added {url}")
         return f"Added {name or url}: press Check now"
+    if do == "paid.toggle":  # Ben's Paid API switch: a.paid_on and the lead finder's enrich.py read this file
+        on = str(body.get("on", "")) in ("1", "true", "True")
+        (a.ROOT / "state" / "paid.json").write_text(json.dumps({"on": on}), encoding="utf-8")
+        log_action("paid API", "on" if on else "off")
+        return "Paid API on: lead look-ups, the Claude API buttons and Gemini may bill your API keys" if on else \
+            "Paid API off: nothing bills your API keys until you turn it back on"
+    if do == "finals.show":  # the video picked in Explorer, ready to drag into an upload or an editor
+        subprocess.Popen(["explorer", "/select,", str(final_file(str(body.get("path", ""))))])
+        return "Showing it in Explorer"
     if do == "analytics.sync":  # Ben is waiting on this one: normal priority (the scheduled run passes --background)
         if not (ANALYTICS / "sda.py").exists():
             raise ValueError(f"silvades-analytics is not in {WORKSPACE}")
@@ -2350,6 +2799,12 @@ def act(cfg: dict, body: dict) -> str:
         return "Opening the dashboard"
     if do in ("merge", "rollback", "undo"):  # undo: git revert of an applied task's own commits
         task_id = str(body.get("id", ""))
+        if do == "rollback" and body.get("task") == "stale":  # the self-check's Discard them: every stale task at once
+            only = [i for i in str(body.get("only", "")).split(",") if i]  # the ones Ben saw in the confirm box
+            if not all(TASK_ID.fullmatch(i) for i in only):
+                raise ValueError("bad task id")
+            return RUNNER.start("rollback stale", agent_os("rollback", "stale", *(["--only", ",".join(only)] if only
+                                                                                     else []))) or "Discarding the stale tasks"
         if not TASK_ID.fullmatch(task_id):
             raise ValueError("bad task id")
         return RUNNER.start(f"{do} {task_id}", agent_os(do, task_id)) or f"Started {do} {task_id}"
@@ -2368,10 +2823,77 @@ def act(cfg: dict, body: dict) -> str:
     raise ValueError(f"unknown action {do!r}")
 
 
+def pricing(cfg: dict):
+    """Ben's SilvaDes job pricing (pricing.py: his rates, never shipped), or None in the shared build and wherever the
+    file is missing: then the Pricing page hides and its routes 404. Loaded by name, as the shared build lacks it."""
+    if SHARED or "share" in cfg or not (a.ROOT / "pricing.py").exists():
+        return None
+    return importlib.import_module("pricing")
+
+
+def business(cfg: dict):
+    """The SilvaDes business pages (silvades_hub.py: Clients, Inbox, Books, CRM, Calls; SILVADES.md), or None in the
+    shared build and wherever the file is missing: then those pages hide and /api/biz 404s. Loaded by name."""
+    if SHARED or "share" in cfg or not (a.ROOT / "silvades_hub.py").exists():
+        return None
+    return importlib.import_module("silvades_hub")
+
+
+def myapps(cfg: dict):
+    """Ben's own apps, print station first (myapps.py: his folders and another PC, never shipped), or None in the shared
+    build and wherever the file is missing: then My apps hides and /api/myapps 404s."""
+    if SHARED or "share" in cfg or not (a.ROOT / "myapps.py").exists():
+        return None
+    return importlib.import_module("myapps")
+
+
+def claude(cfg: dict):
+    """The paid Claude API buttons on Pricing, Analytics, Websites, Studio and the Video editor (claude_api.py: Ben's
+    key and prompts, never shipped), or None in the shared build and wherever the file is missing: then they hide and
+    /api/claude 404s. Loaded by name, as the shared build lacks it."""
+    if SHARED or "share" in cfg or not (a.ROOT / "claude_api.py").exists():
+        return None
+    return importlib.import_module("claude_api")
+
+
+def unexpected(e: Exception) -> bool:
+    """Among the errors a handler answers as a refusal (400, 502), the ones the self-check must still see: a KeyError
+    or TypeError (a bug here or in the page, not something Ben typed) and a helper script that failed (pricing's
+    ToolError, where pricing.py is loaded and has one). A plain ValueError is Ben's input refused: said, not logged.
+    Unlogged, a helper that could not start (Pillow missing, 2026-10-21 to 11-10) left the self-check nothing to see."""
+    return isinstance(e, (KeyError, TypeError, getattr(sys.modules.get("pricing"), "ToolError", ())))
+
+
+PAGE_ERRORS = 20  # per server run: a page that fails in a loop must not fill the log
+
+
+def page_error(body, port: int) -> None:
+    """One error the page caught, into the error log as "page <view>" for the self-check: up to 10 stack lines, then
+    the "ErrorName: message" line last (the self-check groups entries by their last line). Each address of this
+    server becomes hyperdesk.html:LINE:COL or assets/NAME.js:LINE:COL: no origin, no query, nothing after "#", so
+    the launch token (in the page's first address and in two media routes) never reaches the log."""
+    if Desk.reported >= PAGE_ERRORS or not isinstance(body, dict):
+        return
+    Desk.reported += 1
+    own = re.compile(rf"https?://(?:127\.0\.0\.1|localhost):{port}"  # then the path, a query or fragment, :LINE:COL
+                     r"(/[^\s()?#:]*)?(?:[?#][^\s()]*?)?((?::\d+){0,2})(?=[\s()]|$)")
+
+    def said(key: str) -> str:
+        text = own.sub(lambda m: ((m[1] or "/").lstrip("/") or "hyperdesk.html") + m[2], str(body.get(key) or ""))
+        return text.replace(Desk.token, "") if Desk.token else text
+    message = " ".join(said("message").split()).lstrip("= ")[:500] or "Error"  # 500: as much as the page sends
+    stack = [ln.strip() for ln in said("stack").splitlines() if ln.strip()]
+    if stack and (message.endswith(stack[0]) or stack[0].startswith(message)):  # Chrome's stack opens with the message
+        del stack[0]
+    frames = "\n".join("  " + ln for ln in stack[:10])[:1999 - len(message)]  # indented: never a "=== " entry of its own
+    view = re.sub(r"[^a-z0-9-]", "", str(body.get("view") or ""))[:20]
+    log_error(f"page {view}".strip(), f"{frames}\n{message}" if frames else message)
+
+
 # --- the server
 
 class Desk(BaseHTTPRequestHandler):
-    token, cfg, last = "", {}, time.monotonic()
+    token, cfg, last, reported = "", {}, time.monotonic(), 0  # reported: page errors logged in this run (page_error)
 
     def log_message(self, *args):  # pythonw has no console to log to
         pass
@@ -2398,6 +2920,37 @@ class Desk(BaseHTTPRequestHandler):
         given = self.headers.get("X-Token", "") if token is None else token
         return (origin is None or origin.removeprefix("http://") in here) and secrets.compare_digest(given, Desk.token)
 
+    def stream(self, file: Path) -> None:
+        """A video (or its captions/thumbnail) with byte ranges, so the page's <video> can seek and Safari-style players start."""
+        size, start, end = file.stat().st_size, 0, file.stat().st_size - 1
+        partial = self.headers.get('Range')
+        if partial:
+            match = re.fullmatch(r'bytes=(\d+)-(\d*)', partial)
+            if not match:
+                return self.reply(416, {'error': 'Unsupported range'})
+            start, end = int(match[1]), min(end, int(match[2])) if match[2] else end
+            if start > end:
+                return self.reply(416, {'error': 'Range outside the file'})
+        self.send_response(206 if partial else 200)
+        self.send_header('Content-Type', {'.webm': 'video/webm', '.vtt': 'text/vtt; charset=utf-8', '.jpg': 'image/jpeg',
+                                          '.mov': 'video/quicktime'}.get(file.suffix.lower(), 'video/mp4'))
+        self.send_header('Content-Length', str(end-start+1))
+        self.send_header('Accept-Ranges', 'bytes')
+        self.send_header('Cache-Control', 'no-store')
+        self.send_header('Referrer-Policy', 'no-referrer')
+        if partial:
+            self.send_header('Content-Range', f'bytes {start}-{end}/{size}')
+        self.end_headers()
+        with file.open('rb') as source:
+            source.seek(start)
+            left = end-start+1
+            while left:
+                data = source.read(min(left, 1024 * 1024))
+                if not data:
+                    break
+                self.wfile.write(data)
+                left -= len(data)
+
     def do_GET(self):
         path, _, query = self.path.partition("?")
         params = dict(p.split("=", 1) for p in query.split("&") if "=" in p)
@@ -2406,18 +2959,20 @@ class Desk(BaseHTTPRequestHandler):
                 return self.reply(403, {"error": "forbidden"})
             if path == "/":
                 return self.reply(200, PAGE.read_bytes(), "text/html; charset=utf-8")
-            name = "hyperdesk.ico" if path == "/favicon.ico" else path.removeprefix("/assets/")
+            name = "hyperdesk-v2.ico" if path == "/favicon.ico" else path.removeprefix("/assets/")
             file = (ASSETS / name).resolve()
             if not re.fullmatch(r"[\w.-]+(/[\w.-]+)?", name) or not file.is_relative_to(ASSETS.resolve()) \
                     or file.suffix not in KINDS or not file.is_file():
                 return self.reply(404, {"error": "not found"})
             return self.reply(200, file.read_bytes(), KINDS[file.suffix])
-        if not self.allowed(True, params.get("t", "") if path in ("/api/image/file", "/api/studio/file") else None):
+        if not self.allowed(True, params.get("t", "") if path in ("/api/image/file", "/api/studio/file", "/api/finals/file", "/api/biz/audio") else None):
             return self.reply(403, {"error": "forbidden"})
         Desk.last = time.monotonic()
         refresh = params.get("refresh") == "1"
         cfg = Desk.cfg
         try:
+            if path in HIDDEN_GET and "share" in cfg and HIDDEN_GET[path] in hidden(cfg):
+                return self.reply(404, {"error": "not part of this build"})
             if path == '/api/studio':
                 items = studio.listing()
                 for item in items:
@@ -2431,35 +2986,21 @@ class Desk(BaseHTTPRequestHandler):
                         item.update(state='failed', message='Editing was interrupted. Your original is saved; retry when ready.')
                 return self.reply(200, {'recordings': items, 'tools': studio.tools() if params.get('tools') == '1' else {}})
             if path == '/api/studio/file':
-                file = studio.media(params.get('id', ''), urllib.parse.unquote(params.get('name', '')))
-                size, start, end = file.stat().st_size, 0, file.stat().st_size - 1
-                partial = self.headers.get('Range')
-                if partial:
-                    match = re.fullmatch(r'bytes=(\d+)-(\d*)', partial)
-                    if not match:
-                        return self.reply(416, {'error': 'Unsupported range'})
-                    start, end = int(match[1]), min(end, int(match[2])) if match[2] else end
-                    if start > end:
-                        return self.reply(416, {'error': 'Range outside recording'})
-                self.send_response(206 if partial else 200)
-                self.send_header('Content-Type', {'.webm': 'video/webm', '.vtt': 'text/vtt; charset=utf-8', '.jpg': 'image/jpeg'}.get(file.suffix, 'video/mp4'))
-                self.send_header('Content-Length', str(end-start+1))
-                self.send_header('Accept-Ranges', 'bytes')
-                self.send_header('Cache-Control', 'no-store')
-                self.send_header('Referrer-Policy', 'no-referrer')
-                if partial:
-                    self.send_header('Content-Range', f'bytes {start}-{end}/{size}')
-                self.end_headers()
-                with file.open('rb') as source:
-                    source.seek(start)
-                    left = end-start+1
-                    while left:
-                        data = source.read(min(left, 1024 * 1024))
-                        if not data:
-                            break
-                        self.wfile.write(data)
-                        left -= len(data)
-                return
+                return self.stream(studio.media(params.get('id', ''), urllib.parse.unquote(params.get('name', ''))))
+            if path == "/api/finals":  # refresh=1 (opening the page, Refresh): finals.py re-links re-renders first, ~1 s
+                note = ""
+                if refresh and (FINALS / "finals.py").exists():
+                    code, out = a.run([str(PY), "-I", str(FINALS / "finals.py")], 60, cwd=LOCALAI)
+                    note = (out.strip().splitlines() or [f"finals.py exit {code}"])[0 if code == 0 else -1]
+                counting = refresh and count_tokens()  # after finals.py: a new final is in its record by now
+                return self.reply(200, {"sections": finals(), "note": note, "changes": final_log("changes.json", [])[:50],
+                                        "counting": counting, "unpriced": video_tokens().get("unpriced") or []})
+            if path == "/api/finals/file":
+                return self.stream(final_file(params.get("name", "")))
+            if path.startswith("/api/biz"):  # the SilvaDes business pages: silvades_hub.py answers
+                if not (hub := business(cfg)):
+                    return self.reply(404, {"error": "the business pages are not installed"})
+                return self.reply(200, *hub.http_get(path, params, refresh))
             if path == "/api/image/file":
                 return self.reply(200, *image_file(params.get("name", "")))
             if path == "/api/images":
@@ -2506,26 +3047,46 @@ class Desk(BaseHTTPRequestHandler):
                 return self.reply(200, timeline())
             if path == "/api/usage":
                 if refresh:
-                    for kind, report in (("claude", "daily"), ("codex", "daily"), ("claude", "session")):
+                    for kind, report in a.KEPT_USAGE:
                         ccusage(kind, report, refresh=True)
+                    sheet_usage(refresh=True)
                 return self.reply(200, usage())
             if path == "/api/system":
-                log, man = a.ROOT / "logs" / "update.txt", a.ROOT / "install-manifest.json"  # the share zip has no manifest
+                log, manifest, rep = a.ROOT / "logs" / "update.txt", [], {}
+                # the share zip has no manifest, and one cut short (it is written in place) must blank only its own
+                # table: its error used to take the update log and the self-check list, Fix buttons and all, with it
+                with contextlib.suppress(OSError, ValueError):
+                    manifest = json.loads((a.ROOT / "install-manifest.json").read_text(encoding="utf-8"))
+                with contextlib.suppress(OSError, ValueError):  # the last Test self-repair, for its scorecard
+                    rep = json.loads((a.ROOT / "state" / "selfrepair.json").read_text(encoding="utf-8"))
                 return self.reply(200, {"schedule": a.schedule_info(), "update_log": log.read_text(
                     encoding="utf-8", errors="replace") if log.exists() else "No update has run yet.",
-                    "manifest": json.loads(man.read_text(encoding="utf-8")) if man.exists() else [],
-                    "improve": improvements()})
+                    "manifest": manifest, "improve": improvements(), "selfrepair": rep})
             if path == "/api/video":
                 return self.reply(200, {"projects": video_projects(), "command": RUNNER.state(), "quick": QUICK,
                                         "ready": ffmpeg_ready() if QUICK else (VIDEO / ".venv" / "Scripts" / "python.exe").exists(),
-                                        "forms": quick_edit.FORMS if QUICK else ""})
+                                        "forms": quick_edit.FORMS if QUICK else "",
+                                        "card": (a.ROOT / "card_ingest.py").exists(), "audio": str(WORKSPACE / "audio")})  # Ben-only: Sort a drone card
             if path == "/api/analytics":
                 return self.reply(200, analytics(with_page=params.get("page") == "1"))
             if path == "/api/sites":
                 return self.reply(200, site_monitor(params.get("site", ""), with_page=params.get("page") == "1"))
+            if path == "/api/pricing" and (prices := pricing(cfg)):  # the rates in use, where from, the job in progress
+                return self.reply(200, prices.rates(refresh, params.get("brand"), cached=params.get("cached") == "1"))
+            if path == "/api/pricing/browse" and (prices := pricing(cfg)):  # the scouting map's own server, started on demand
+                return self.reply(200, prices.browse(cfg.get("gpu", {}).get("games", [])))
+            if path == "/api/pricing/quotes" and pricing(cfg):  # saved quotes, newest first (quote_log imports pricing)
+                log = importlib.import_module("quote_log")
+                return self.reply(200, {"quotes": log.saved(params.get("brand") or None), "statuses": list(log.STATUS),
+                                        "clients": log.clients(params.get("brand") or None),  # the Client box's list
+                                        "last": log.last(params.get("brand") or None)})  # and what picking one fills in
+            if path == "/api/myapps" and (apps := myapps(cfg)):  # Ben's apps and the print station, by group
+                return self.reply(200, {"apps": apps.listing()})
             if path == '/api/assistant-modes':
                 model = assistant_modes.settings().get('gemini_model', '')
                 return self.reply(200, {'model': model, 'gemini': bool(model and assistant_modes.GEMINI_KEY.is_file())})
+            if path == "/api/paid":
+                return self.reply(200, paid())
             if path == '/api/local-web':
                 return self.reply(200, local_web.settings())
             if path == "/api/video/analytics":
@@ -2543,22 +3104,40 @@ class Desk(BaseHTTPRequestHandler):
                 return self.reply(200, {"text": data.decode("utf-8", "replace"), "next": start + len(data),
                                         "command": RUNNER.state()})
         except (OSError, ValueError, KeyError) as e:
-            return self.reply(502, {"error": f"{type(e).__name__}: {e}"})
+            if unexpected(e):
+                log_error(f"GET {path}", traceback.format_exc())
+            tool = isinstance(e, getattr(sys.modules.get("pricing"), "ToolError", ()))  # already a sentence for Ben
+            return self.reply(502, {"error": str(e) if tool else f"{type(e).__name__}: {e}"})
         except Exception as e:  # a bug, not a bad request: keep its trace for the self-check, and still answer
             log_error(f"GET {path}", traceback.format_exc())
             return self.reply(500, {"error": f"{type(e).__name__}: {e}"})
         self.reply(404, {"error": "not found"})
 
     def do_POST(self):
-        length = int(self.headers.get("Content-Length") or 0)
+        try:
+            length = int(self.headers.get("Content-Length") or 0)
+        except ValueError:
+            length = -1
+        if length < 0:  # "-1" made read() take everything a sender kept sending, before the token was even looked at
+            return self.reply(400, {"error": "bad Content-Length"})
         if length > MAX_BODY:
-            return self.reply(413, {"error": "too large"})
+            # read off first, in pieces and kept nowhere: answered with a 16 MB body unread, the sender got a dropped
+            # connection instead of this (30 of 30 tries, 2026-11-11). ponytail: up to four times the limit, then that
+            left = min(length, 4 * MAX_BODY)
+            while left > 0 and (piece := self.rfile.read(min(left, 1 << 16))):
+                left -= len(piece)
+            return self.reply(413, {"error": "That is too large to send in one go. Use a smaller file or a shorter "
+                                             "recording."})
         # read before any reply: Windows resets a socket closed with unread data, and the client never sees the 403
         raw = self.rfile.read(length)
         if not self.allowed(True) or self.headers.get("Content-Type") != "application/json":
             return self.reply(403, {"error": "forbidden"})
         Desk.last = time.monotonic()
         try:
+            if self.path == "/api/clienterror":  # {message, stack, view} from the page's own error handlers
+                with contextlib.suppress(Exception):  # always 200, whatever came: a report that fails must never loop
+                    page_error(json.loads(raw or b"{}"), self.server.server_address[1])
+                return self.reply(200, {})
             body = json.loads(raw or b"{}")
             if not isinstance(body, dict):
                 raise ValueError("expected a JSON object")
@@ -2583,8 +3162,9 @@ class Desk(BaseHTTPRequestHandler):
                         moment = float(body.get('seconds', -1))
                         if value['state'] != 'recording' or not 0 <= moment <= 7200:
                             raise ValueError('Mark a moment while recording.')
+                        if len(value.get('marks', [])) >= 30:  # said: the 31st was dropped and answered "marked"
+                            raise ValueError('This recording has its 30 marked moments already, the most it keeps.')
                         value.setdefault('marks', []).append(moment)
-                        value['marks'] = value['marks'][:30]
                         studio.write(rid, value)
                     return self.reply(200, {'message': 'Moment marked'})
                 if self.path == '/api/studio/edit':
@@ -2596,19 +3176,77 @@ class Desk(BaseHTTPRequestHandler):
                             raise ValueError('This recording is already being edited.')
                         if not value['bytes'] or value['state'] == 'recording':
                             raise ValueError('Finish saving this recording first.')
+                        if (cl := sys.modules.get('claude_api')) and 'studio.publish' in cl.BUSY:  # it is saved on a take
+                            raise ValueError('Claude is still writing posting text: start the edit when it is back.')
                         if body.get('brief'):
                             value['brief'] = studio.brief(body['brief'])
+                        value.pop('planner', None)  # one edit's choice: studio_edit reads it once
+                        if body.get('planner') == 'claude':  # Plan with Claude & edit: transcript text out, one paid call
+                            if not (cl := claude(Desk.cfg)):
+                                raise ValueError('The Claude API is not set up on this PC.')
+                            if why := cl.unavailable():
+                                raise ValueError(why)
+                            value['planner'] = 'claude'
                         (studio.folder(rid) / 'cancel-requested').unlink(missing_ok=True)
                         value.update(state='queued', message='Waiting for your local AI…')
                         studio.write(rid, value)
                         job = submit(Desk.cfg, 'Edit recording: ' + value['brief']['goal'],
-                            {'kind': 'studio', 'route': 'studio', 'model': 'local editor', 'why': 'Your recording brief',
+                            {'kind': 'studio', 'route': 'studio', 'why': 'Your recording brief',
+                             'model': 'Claude plan + local editor' if value.get('planner') else 'local editor',
                              'target': {'recording': rid}})
                     return self.reply(200, {'job': job.id})
                 raise ValueError('Unknown Studio action.')
+            if self.path.startswith("/api/biz/") and (hub := business(Desk.cfg)):  # the SilvaDes business pages
+                return self.reply(200, hub.http_post(Desk.cfg, self.path.removeprefix("/api/biz/"), body, LANES["gpu"],
+                                                     lambda audio: VOICE.transcribe(Desk.cfg, audio), log_action))
+            if self.path == "/api/claude" and (cl := claude(Desk.cfg)):  # a Claude API button: one paid request, a draft back
+                # posting text is kept on its take, and an edit rewrites the whole take when it ends: never both at once
+                if body.get("task") == "studio.publish" and any(
+                        j.target.get("recording") == body.get("id") and j.state in ("queued", "running") for j in list(JOBS.values())):
+                    raise ValueError("Wait for this take's edit to finish first.")
+                return self.reply(200, cl.run(body))
             if self.path == "/api/trends":  # Post trends: the CSV the page read from the user's pick, back as a report page
                 rows, info = post_trends.load(str(body.get("csv", "")))
                 return self.reply(200, {"html": post_trends.html(post_trends.report(rows, info))})
+            if self.path in ("/api/pricing/feed", "/api/pricing/quote", "/api/pricing/locations", "/api/pricing/pdf",
+                             "/api/pricing/draft", "/api/pricing/keep", "/api/pricing/status", "/api/pricing/open") \
+                    and (prices := pricing(Desk.cfg)):
+                if self.path in ("/api/pricing/keep", "/api/pricing/status", "/api/pricing/open"):  # saved quotes
+                    log, number = importlib.import_module("quote_log"), str(body.get("number", ""))
+                    if self.path == "/api/pricing/keep":  # Copy or PDF: numbered, logged as sent, the text back
+                        return self.reply(200, log.keep(body, body.get("brand"), str(body.get("how") or "copied")))
+                    if self.path == "/api/pricing/status":
+                        return self.reply(200, log.set_status(number, str(body.get("status", ""))))
+                    return self.reply(200, {"job": log.load(number)})
+                if self.path == "/api/pricing/feed":  # the Sheet's /exec URL, kept in state\ and read once
+                    return self.reply(200, prices.set_feed(body.get("url"), body.get("brand")))
+                if self.path == "/api/pricing/draft" and body.get("claude") is True and (cl := claude(Desk.cfg)):
+                    # the same draft from the Claude API (Draft with Claude): no local model or GPU lane, one paid request
+                    if why := cl.unavailable():
+                        raise ValueError(why)
+                    ask = cl.asker("pricing", "claude draft")
+                    with cl.single("pricing.draft"):
+                        r = prices.draft(body, ask)
+                    return self.reply(200, {**r, "usd": ask.usage.get("cost_est_usd") or 0})
+                if self.path == "/api/pricing/draft":  # what Ben said about the job, laid out as lines by `fast` on this PC
+                    if why := a.local_unavailable(Desk.cfg):
+                        raise ValueError(f"Local models are off ({why}). Add the lines by hand for now.")
+
+                    def ask(prompt, schema):
+                        r = a.ask_local(Desk.cfg, "fast", prompt, schema, timeout=180, num_predict=1200)
+                        with contextlib.closing(a.ledger()) as con:
+                            a.record_call(con, "pricing", "draft", "local:fast", r, "")
+                        return r
+                    with gpu_now():
+                        return self.reply(200, prices.draft(body, ask))
+                if self.path == "/api/pricing/locations":  # shoot spots for the job: the finder runs as a subprocess
+                    return self.reply(200, prices.locations(body))
+                if self.path == "/api/pricing/pdf":  # the PDF quote (with the map and spot cards when it has spots)
+                    r = prices.pdf(body)
+                    if r["pdf"]:
+                        os.startfile(r["pdf"])
+                    return self.reply(200, r)
+                return self.reply(200, prices.price(body))  # a job in: its totals and customer quote out; kept
             if self.path == "/api/action":
                 message = act(Desk.cfg, body)
                 return self.reply(409 if message.startswith("Busy") else 200, {"message": message})
@@ -2642,7 +3280,11 @@ class Desk(BaseHTTPRequestHandler):
                 log_action("do", f"{text[:160]} -> " + ", ".join(f"{j.kind}:{j.model or j.route}" for j in jobs))
                 return self.reply(200, {"thread": tid, "batch": batch, "jobs": [j.view() for j in jobs]})
             if self.path == "/api/upload":  # a dropped or pasted file: kept in state\uploads, attached from there
-                name = re.sub(r"[^\w .-]", "_", Path(str(body.get("name") or "")).name).strip(" .")[:100] or "pasted.png"
+                given = Path(str(body.get("name") or "")).name.strip()
+                name = re.sub(r"[^\w .-]", "_", given).strip(" .")[:100] or "pasted.png"
+                # by the name it had: the copy of .env is "env", which no wall knows; and nothing of a secret is written
+                if SECRET_NAME.fullmatch(given) or SECRET_NAME.fullmatch(name):
+                    raise ValueError(f"{given} is off limits (secrets or Windows' own files)")
                 data = base64.b64decode(str(body.get("data", "")), validate=True)
                 if not data:
                     raise ValueError("that file is empty")
@@ -2680,6 +3322,8 @@ class Desk(BaseHTTPRequestHandler):
                     raise ValueError("input must be an object")
                 return self.reply(200, {"allow": ask_ben(str(body.get("task", "")), str(body.get("tool", "")), given)})
         except (ValueError, OSError, KeyError, TypeError, subprocess.SubprocessError) as e:
+            if unexpected(e):
+                log_error(f"POST {self.path.partition('?')[0]}", traceback.format_exc())
             return self.reply(400, {"error": str(e)})
         except Exception as e:  # a bug: as in do_GET
             log_error(f"POST {self.path.partition('?')[0]}", traceback.format_exc())
@@ -2700,8 +3344,18 @@ def running_desk() -> str:
 
 
 def busy() -> bool:
-    """Work this server must finish before it may stop: a command, an approval, a job."""
-    return RUNNER.busy() or bool(APPROVALS) or any(j.state in ("queued", "running") for j in list(JOBS.values()))
+    """Work this server must finish before it may stop: a command, an approval, a job, GPU work outside the jobs (an
+    Images-page render: the next server would load a model beside it) or a take being recorded (its window would be
+    left with a dead token, and the take stuck at "recording")."""
+    if RUNNER.busy() or APPROVALS or any(j.state in ("queued", "running") for j in list(JOBS.values())):
+        return True
+    if (cl := sys.modules.get("claude_api")) and cl.BUSY:  # a paid answer on its way: a restart would lose it, billed
+        return True
+    if not LANES["gpu"].acquire(blocking=False):
+        return True
+    LANES["gpu"].release()
+    recent = time.time() - 60  # a chunk lands every 1.5 s (studio.js); a take cut off days ago is not being recorded
+    return any(r["state"] == "recording" and (r["updated"] or r["created"] or 0) > recent for r in studio.listing())
 
 
 def own_state() -> bool:
@@ -2724,7 +3378,7 @@ class Server(ThreadingHTTPServer):
 
 
 def serve(cfg: dict, port: int = PORT) -> ThreadingHTTPServer:
-    Desk.token, Desk.cfg, Desk.last = secrets.token_urlsafe(24), cfg, time.monotonic()
+    Desk.token, Desk.cfg, Desk.last, Desk.reported = secrets.token_urlsafe(24), cfg, time.monotonic(), 0
     try:
         return Server(("127.0.0.1", port), Desk)
     except OSError:
@@ -2741,7 +3395,7 @@ def main() -> None:
     (a.ROOT / "logs").mkdir(exist_ok=True)  # a fresh install has none, and Studio's log opens without a mkdir
     for kind in ("skills", "handoffs"):  # there to find in Explorer from the first start
         (KNOW / kind).mkdir(parents=True, exist_ok=True)
-    STATE.write_text(json.dumps({"port": port, "token": Desk.token, "pid": os.getpid()}), encoding="utf-8")
+    a.write_atomic(STATE, json.dumps({"port": port, "token": Desk.token, "pid": os.getpid()}))
 
     def idle_watch():
         while time.monotonic() - Desk.last < IDLE_EXIT or busy():
@@ -2758,12 +3412,15 @@ def main() -> None:
     a.start_ollama()
     check_health(Desk.cfg)
     log_action("HyperDesk opened")
-    CRASH.unlink(missing_ok=True)  # this start worked
+    CRASH.unlink(missing_ok=True)  # this start worked: these files are the ones a failed start can go back to
+    threading.Thread(target=lastgood.save, args=(a.ROOT,), name="last-good", daemon=True).start()
     open_app(f"http://127.0.0.1:{port}/#{Desk.token}")
     try:
         server.serve_forever()
     finally:
         VOICE.stop()
+        if prices := pricing(Desk.cfg):
+            prices.browse_stop()
         server.server_close()  # the port is free for the launch that replaces this one
         if own_state():  # only our own record: another HyperDesk may have written its own
             STATE.unlink(missing_ok=True)

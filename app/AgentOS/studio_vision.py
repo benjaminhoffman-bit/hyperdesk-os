@@ -94,9 +94,17 @@ def event_rows(raw, frames, start, end, base_id):
     return events
 
 
-def observe(cfg, source, duration, rows, brief, path, command, cancelled, status, rid):
+def fits(duration):
+    """Refuse a take visual review cannot read. studio_edit asks before its long work; observe() asks again."""
     if duration > MAX_SECONDS:
-        raise ValueError('Visual review currently supports takes up to 15 minutes. Your original is saved; turn visual review off for a speech-only edit.')
+        minutes, seconds = divmod(math.ceil(duration), 60)
+        raise ValueError(f'Visual review reads takes up to 15 minutes; this one is {minutes}:{seconds:02} long. Your '
+                         'original is saved. Turn off "Understand what happens on screen", then press "Use current '
+                         'brief & edit" for a speech-only edit.')
+
+
+def observe(cfg, source, duration, rows, brief, path, command, cancelled, status, rid):
+    fits(duration)
     root = path / ('visual-' + str(time.time_ns()))
     root.mkdir()
     events, memory = [], ''
@@ -134,15 +142,18 @@ def candidates(events, seconds):
     """Join overlapping windows of an action; never truncate to force a short clip."""
     groups = []
     for event in sorted((e for e in events if e['keep']), key=lambda e: e['start']):
+        # Judged per sighting (2026-11-11): the group used to carry its first window's confidence, so a doubtful
+        # first look at an action removed the clear look the next window had. verify() still checks every candidate.
+        sure = event['clip'] and event['confidence'] != 'low'
         if groups and event['start'] < groups[-1]['end']:
             group = groups[-1]
             group['end'] = max(group['end'], event['end'])
             group['ids'].append(event['id'])
-            group['clip'] = group['clip'] or event['clip']
+            group['clip'] = group['clip'] or sure
             group['description'] += '; ' + event['description']
         else:
-            groups.append({**event, 'ids': [event['id']]})
-    return [g for g in groups if g['clip'] and g['confidence'] != 'low' and g['end']-g['start'] <= seconds]
+            groups.append({**event, 'ids': [event['id']], 'clip': sure})
+    return [g for g in groups if g['clip'] and g['end']-g['start'] <= seconds]
 
 
 def verify(cfg, source, duration, rows, brief, events, root, command, cancelled, status, rid):

@@ -6,6 +6,17 @@ A free AI desktop for Windows that runs on your own PC. The model runs on your c
 
 **[Download the latest release](https://github.com/benjaminhoffman-bit/hyperdesk-os/releases/latest)** (the `HyperDesk-OS-<date>.zip` file under Assets).
 
+## New in the 2026-12-21 build
+
+Security:
+
+- Opening a folder in Claude Code, Codex or Qwen Code now starts the installed program by its full path. Before, a program with the same name inside that folder could have run instead. This affects the October build, so please update.
+- Text you paste can no longer trigger a desk action or save a note because one of its lines reads like a command.
+- HyperDesk's local server now refuses every action this build doesn't include, and checking a project's git status can't start a program named in that project's settings.
+- Local web blocks two more kinds of non-public network address.
+
+Also: two months of fixes to chat, files, Quick edit, Post trends, Game Mode and Lights, a new icon, and corrected SilvaDes ads.
+
 ## What you need
 
 - Windows 10 or 11, 64-bit.

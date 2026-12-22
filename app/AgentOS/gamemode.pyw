@@ -1,8 +1,11 @@
 """HyperDesk Game Mode: one click before you play, for maximum performance.
 
-Scans every app running in your session and ticks all of them except the keep list (Discord, music apps, game
-launchers, games, anything playing sound) and what the PC needs (Windows itself, anti-cheat, mouse, sound, mic and VR
-drivers' apps). GO force-kills the ticked ones, twice so nothing they respawn survives (unsaved work in them is lost).
+Scans every app running in your session and ticks all of them except the keep list (Discord, music apps, OBS, TikTok
+LIVE Studio, game launchers, games, anything playing sound, the Desk Widget and taskbar mods) and what the PC needs
+(Windows itself, anti-cheat, mouse, sound, mic and VR drivers' apps). Light apps (under LIGHT_MB of RAM: tray helpers,
+VPN, sync) start unticked: they cost a game nothing (Ben, 2026-12-09). `--go` is the one-click run from the Desk Widget:
+no window, the default ticks are killed at once and a summary shows for a few seconds. A Python or Node app is listed by its script, so each tick is one app, not everything on that
+interpreter. GO force-kills the ticked ones, twice so nothing they respawn survives (unsaved work in them is lost).
 The shared build ([share] in config.toml) also keeps accessibility, password managers, sync, VPN and vendor tools,
 touchpad, sound and hotkey helpers,
 and closes the ticked ones once instead, as if X was clicked (an app may ask to save; one without a window keeps
@@ -26,13 +29,15 @@ import homebase as hb  # noqa: E402  (the HyperDesk palette, fonts and theme; ag
 
 a = hb.a
 ASSETS = a.ROOT / "assets"
-# Never killed: matched, lower case, against each process's exe path. A kept app keeps every process of its exe and
-# everything it started (the game a launcher ran).
+# Never killed: matched, lower case, against each process's exe path. A kept app keeps every process of its exe (of its
+# script, for Python and Node) and everything it started (the game a launcher ran).
 KEEP = ("discord", "teamspeak", "mumble", "spotify", "tidal", "applemusic", "apple music", "itunes", "youtube music",
-        "youtube-music", "amazon music", "deezer", "obs-studio", "tiktok live studio", "steam", "battle.net",
-        "electronic arts", "ubisoft", "gog galaxy", "xbox", "games\\", "nvidia")
+        "youtube-music", "amazon music", "deezer", "obs-studio", "streamlabs", "tiktok", "steam", "battle.net",
+        "electronic arts", "ubisoft", "gog galaxy", "xbox", "games\\", "nvidia",
+        "deskwidget", "windhawk", "twinkle")  # the always-on launcher, the taskbar look, monitor brightness
 # Matched against window titles too, so music and chat web apps keep their browser.
-TITLES = ("discord", "spotify", "tidal", "apple music", "youtube music", "amazon music", "deezer")
+TITLES = ("discord", "spotify", "tidal", "apple music", "youtube music", "amazon music", "deezer", "tiktok")
+LIGHT_MB = 200  # an app (all its processes) under this starts unticked; Refresh keeps what you tick
 # Never killed either: what games, input, sound, the mic and fan curves need. Matched like KEEP.
 PROTECT = ("anticheat", "battleye", "vanguard", "faceit", "gameinput", "\\oculus\\", "\\lghub\\", "logioptions", "razer",
            "corsair", "steelseries", "\\creative\\", "nahimic", "realtek", "voicemeeter", "vb-audio", "voicemod", "krisp",
@@ -52,6 +57,9 @@ DROP = ("\\wallpaper_engine\\",)  # killed even though a KEEP word (steam) match
 AI = re.compile(re.escape(str(hb.LOCALAI).lower() + "\\") + r"(agentos|comfyui|open-webui|start-)|\\programs\\ollama\\"
                 r"|omniroute|opencode")  # = Stop AI.bat; LOCALAI is %LOCALAPPDATA%\HyperDesk in a shared install
 SYSTEM = os.environ.get("SystemRoot", r"C:\Windows").lower() + "\\"
+# One exe, many apps: python.exe, pythonw3.12.exe (the Store's), py.exe, node.exe. Told apart by script().
+INTERPRETER = re.compile(r"\\(pythonw?|pyw?|node)[\d.]*\.exe$")
+ARG = re.compile(r'"([^"]*)"|(\S+)')
 user32 = ctypes.windll.user32
 user32.MonitorFromWindow.restype = w.HMONITOR
 user32.GetMonitorInfoW.argtypes = (w.HMONITOR, ctypes.c_void_p)
@@ -134,20 +142,52 @@ def playing() -> set:
     return pids
 
 
+def script(p: dict) -> str:
+    """What a Python or Node process runs: its script as typed, or "-m module". "" for any other exe, a prompt or
+    code given on the command line."""
+    if not INTERPRETER.search((p["ExecutablePath"] or "").lower()):
+        return ""
+    # ponytail: a script typed without its folder (python main.py) is known by that name alone, since the process list
+    # has no working folder; two such apps share a row, as every Python app did before. Read the folder from the
+    # process if that ever matters.
+    args = (quoted or bare for quoted, bare in ARG.findall(p["CommandLine"] or "")[1:])
+    for arg in args:
+        if arg == "-m":
+            return "-m " + next(args, "")
+        if arg in ("-c", "-e", "-p", "--eval", "--print", "-"):
+            return ""
+        if arg in ("-r", "--require", "--import", "--loader"):  # Node's preloads: the next word is not the app
+            next(args, "")
+        elif not arg.startswith("-") and re.search(r"\.(pyw?|pyz|[cm]?[jt]s)$", arg, re.IGNORECASE):
+            return arg
+    return ""
+
+
+def name(p: dict) -> str:
+    """A row's label: the exe's name; for a Python or Node app its script first, with the folder it is in."""
+    stem, what = Path(p["ExecutablePath"]).stem, script(p)
+    return f"{Path(*Path(what).parts[-2:])} ({stem})" if what else stem
+
+
 def plan(procs: list[dict], me: int, titles: dict, full: set, words: tuple, keep_ai: bool,
-         keep: tuple = KEEP + PROTECT) -> tuple[dict, list]:
-    """({exe: [process]} to kill, names kept). Candidates: this session's processes outside Windows. A seed (an exe with
-    a keep word, a music or chat window, full screen or playing sound) keeps every process of its exe and all it started;
-    so do this app and Windows' own UI. `keep`: keep words, matched below HOME; `words`: config games and unticked rows,
-    matched on the whole path. keep_ai: the AI (and its jobs) too."""
+         keep: tuple = KEEP + PROTECT, spared: frozenset = frozenset()) -> tuple[dict, list]:
+    """({app: [process]} to kill, names kept). Candidates: this session's processes outside Windows. An app is an exe,
+    or for Python and Node an exe and the script it runs (keep words match the script too: deskwidget). A seed (an exe with a keep word, a music or chat window, full
+    screen or playing sound, an unticked row) keeps every process of its app and all it started; so do this app and
+    Windows' own UI. `keep`: keep words, matched below HOME; `words`: config games, matched on the whole exe path;
+    `spared`: the apps of unticked rows. keep_ai: the AI (and its jobs) too."""
     session = next((p["SessionId"] for p in procs if p["ProcessId"] == me), None)
     exe = {p["ProcessId"]: (p["ExecutablePath"] or "").removeprefix("\\\\?\\").lower() for p in procs}
     mine = {p["ProcessId"]: p for p in procs
             if p["SessionId"] == session and exe[p["ProcessId"]] and not exe[p["ProcessId"]].startswith(SYSTEM)}
+    # 2026-11-11: apps were told apart by exe alone, so MicMix playing into a voice chat kept every pythonw app (a
+    # visualizer, HyperDesk), and with it quiet one "pythonw" tick stood for all of them, MicMix included.
+    app = {pid: f"{exe[pid]} {script(p).lower()}".rstrip() for pid, p in mine.items()}
     drop = {pid for pid in mine if any(d in exe[pid] for d in DROP)}
-    seeds = {pid for pid in mine if pid in full or any(k in exe[pid].removeprefix(HOME) for k in keep)
+    seeds = {pid for pid in mine if pid in full or app[pid] in spared
+             or any(k in app[pid].removeprefix(HOME) for k in keep)
              or any(k in exe[pid] for k in words) or any(k in titles.get(pid, "").lower() for k in TITLES)} - drop
-    kept = {pid for pid in mine if exe[pid] in {exe[s] for s in seeds}} | {me}  # not all pythonw because of us
+    kept = {pid for pid in mine if app[pid] in {app[s] for s in seeds}} | {me}  # not all pythonw because of us
     if keep_ai:
         kept |= {pid for pid, p in mine.items() if AI.search(f"{exe[pid]} {(p['CommandLine'] or '').lower()}")}
     children: dict = {}
@@ -162,8 +202,8 @@ def plan(procs: list[dict], me: int, titles: dict, full: set, words: tuple, keep
     kill: dict = {}
     for pid, p in mine.items():
         if pid not in kept and "\\microsoft.windowsterminal_" not in exe[pid]:  # its tabs are judged one by one
-            kill.setdefault(exe[pid], []).append(p)
-    return kill, sorted({Path(mine[pid]["ExecutablePath"]).stem for pid in kept if pid in mine}, key=str.lower)
+            kill.setdefault(app[pid], []).append(p)
+    return kill, sorted({name(mine[pid]) for pid in kept if pid in mine}, key=str.lower)
 
 
 def terminate(pid: int) -> bool:
@@ -199,7 +239,8 @@ class GameMode(tk.Tk):
         self.games = tuple(g.lower() for g in cfg["gpu"]["games"])
         self.shared = "share" in cfg  # a stranger's PC: close politely, never force-kill
         self.rows: list = []
-        self.spared: set = set()  # exes unticked so far: they stay unticked across Refresh
+        self.spared: set = set()  # apps (plan()'s keys) unticked so far: they stay unticked across Refresh
+        self.auto = "--go" in sys.argv  # one click: no window, kill the default ticks, show a summary for 4 s
         self.logo = tk.PhotoImage(file=str(ASSETS / "gamemode-256.png")).subsample(4)
         top = ttk.Frame(self)
         top.pack(fill="x")
@@ -208,7 +249,7 @@ class GameMode(tk.Tk):
             side="left", padx=hb.px(14))
         ttk.Label(self, text=("Ticked apps are closed, as if you clicked X: an app may ask to save first."
                               if self.shared else "Ticked apps are force-killed: anything unsaved in them is lost.")
-                  + " Untick what you want.", style="Note.TLabel").pack(anchor="w", pady=hb.px(12, 6))
+                  + f" Apps under {LIGHT_MB} MB start unticked.", style="Note.TLabel").pack(anchor="w", pady=hb.px(12, 6))
         self.list = ttk.Frame(self)
         bar = ttk.Frame(self)  # packed from the bottom up before the list: GO stays on screen however many apps run
         bar.pack(side="bottom", fill="x", pady=hb.px(12, 0))
@@ -225,15 +266,17 @@ class GameMode(tk.Tk):
         self.kept.pack(side="bottom", anchor="w", pady=hb.px(10, 4))
         self.list.pack(fill="both", expand=True)
         hb.dark_titlebar(self)
+        if self.auto:
+            self.withdraw()
         self.after(50, self.scan)  # the window first, then the ~2 s process scan
 
     def plan(self) -> tuple[dict, list]:
         """A fresh scan. Unticked rows count as kept, so what they started is spared too."""
-        self.spared = (self.spared | {exe for var, exe in self.rows if not var.get()}) - {
-            exe for var, exe in self.rows if var.get()}
+        self.spared = (self.spared | {app for var, app in self.rows if not var.get()}) - {
+            app for var, app in self.rows if var.get()}
         titles, full = windows()
-        return plan(processes(), os.getpid(), titles, full | playing(), self.games + tuple(self.spared),
-                    keep_ai=not self.ai.get(), keep=KEEP + PROTECT + (STRANGER if self.shared else ()))
+        return plan(processes(), os.getpid(), titles, full | playing(), self.games, keep_ai=not self.ai.get(),
+                    keep=KEEP + PROTECT + (STRANGER if self.shared else ()), spared=frozenset(self.spared))
 
     def scan(self) -> None:
         kill, kept = self.plan()
@@ -245,12 +288,12 @@ class GameMode(tk.Tk):
         # a scrolling list if one day even that does not fit the width
         fits = max(5, (self.winfo_screenheight() - hb.px(420)) // hb.px(30))
         self.rows, half = [], max(1, min((len(groups) + 1) // 2, fits))
-        for i, (exe, ps) in enumerate(groups):  # biggest first, down each column
-            var = tk.BooleanVar(value=True)
-            ttk.Checkbutton(self.list, variable=var, text=f"{Path(ps[0]['ExecutablePath']).stem}  ×{len(ps)}   "
+        for i, (app, ps) in enumerate(groups):  # biggest first, down each column
+            var = tk.BooleanVar(value=ram(ps) >= LIGHT_MB * 2**20)
+            ttk.Checkbutton(self.list, variable=var, text=f"{name(ps[0])}  ×{len(ps)}   "
                             f"{ram(ps) / 2**20:,.0f} MB").grid(row=i % half, column=i // half, sticky="w",
                                                                padx=hb.px(0, 24), pady=hb.px(1))
-            self.rows.append((var, exe))
+            self.rows.append((var, app))
         if not groups:
             ttk.Label(self.list, text="Nothing to close." if self.shared else "Nothing to kill.").grid(sticky="w")
         self.kept.configure(text="Keeping: " + (", ".join(kept) or "nothing"))
@@ -258,29 +301,39 @@ class GameMode(tk.Tk):
         upto = "up to " if self.shared else ""  # a polite close leaves windowless and save-asking apps running
         self.status.configure(text=f"{len(groups)} apps, {upto}{total:.1f} GB RAM" if kill or kept else
                               "Could not read the process list (Refresh to try again).")
+        if self.auto and (kill or kept):
+            self.go()
 
     def go(self) -> None:
-        ticked = {exe for var, exe in self.rows if var.get()}  # only what was on screen, ticked, is ever killed
+        ticked = {app for var, app in self.rows if var.get()}  # only what was on screen, ticked, is ever killed
         self.go_button.state(["disabled"])
         self.status.configure(text="Closing..." if self.shared else "Killing…")
         self.update_idletasks()
         if self.shared:  # once, taskkill without /f: WM_CLOSE, like clicking X (a fresh scan, as below)
             kill, _ = self.plan()
-            pids = [f for exe, ps in kill.items() if exe in ticked for p in ps for f in ("/pid", str(p["ProcessId"]))]
+            pids = [f for app, ps in kill.items() if app in ticked for p in ps for f in ("/pid", str(p["ProcessId"]))]
             with contextlib.suppress(OSError, subprocess.TimeoutExpired):
                 if pids:  # fails quietly for a process with no window or an admin one: those keep running
                     subprocess.run(["taskkill", *pids], capture_output=True, timeout=60, creationflags=hb.HIDDEN)
         else:
             for _ in range(2):  # twice, as Stop AI.bat: also what a dying parent was about to respawn
                 kill, _ = self.plan()  # a fresh scan each pass: a PID seen minutes ago may be another app now
-                failed = sorted({Path(exe).name for exe, ps in kill.items() if exe in ticked
+                failed = sorted({name(p) for app, ps in kill.items() if app in ticked
                                  for p in ps if not terminate(p["ProcessId"])})
             if failed:
                 messagebox.showwarning("Game Mode", "Could not kill these (they run as admin):\n\n" + "\n".join(failed))
         if self.ai.get() and not hb.missing(hb.LOCALAI / "Stop AI.bat"):  # Home Base's kill switch: ports, Ollama, us
             subprocess.Popen(f'cmd /c start "Stop AI" "{hb.LOCALAI / "Stop AI.bat"}"', cwd=hb.LOCALAI,
                              creationflags=hb.HIDDEN)
-        self.destroy()
+        if not self.auto:
+            self.destroy()
+            return
+        summary = f"GAME MODE: closed {len(ticked)} apps.  " + self.kept.cget("text")  # all a one-click run shows
+        for child in self.winfo_children():
+            child.destroy()
+        ttk.Label(self, text=summary, style="Note.TLabel", wraplength=hb.px(700)).pack(anchor="w")
+        self.deiconify()
+        self.after(4000, self.destroy)
 
 
 if __name__ == "__main__":

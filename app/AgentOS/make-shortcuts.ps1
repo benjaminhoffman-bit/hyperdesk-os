@@ -8,7 +8,7 @@ param([string]$Pythonw = "$env:LOCALAPPDATA\Programs\Python\Python312\pythonw.ex
 $ErrorActionPreference = 'Stop'
 $here = $PSScriptRoot
 if (-not (Test-Path -LiteralPath $Pythonw -PathType Leaf)) { throw "pythonw.exe not found at $Pythonw. Install Python 3.12, or pass -Pythonw with its path." }
-$icon = "$here\assets\hyperdesk.ico"
+$icon = "$here\assets\hyperdesk-v2.ico"
 $start = "$env:APPDATA\Microsoft\Windows\Start Menu\Programs"
 $desktop = [Environment]::GetFolderPath('Desktop')
 

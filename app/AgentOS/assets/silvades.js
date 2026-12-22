@@ -2,13 +2,15 @@
    Plain links and nothing else: no network calls, images or storage; silvades.com links carry utm tags saying which card. */
 (() => {
   "use strict";
-  const ADS = [  // Ben's approved copy, word for word
+  // Prices and claims match silvades.com as of 2026-12-21: check them against the site before each public build.
+  // test_share fails on a banned claim in any shipped file (share.CLAIMS).
+  const ADS = [
     {id: "custom-parts", tag: "Custom parts", title: "Need a part nobody makes?", body: "I design it in CAD and 3D print it. Quoted per part, not per hour.", cta: "Get a quote", url: "https://silvades.com/contact#custom-parts"},
-    {id: "pa6gf", tag: "Materials", title: "PA6-GF is my flagship material", body: "Same material family as OEM under-hood parts. I also print PA6, PETG-CF and TPU, on enclosed Bambu Lab X1 Carbon printers.", cta: "Start a part", url: "https://silvades.com/contact#custom-parts"},
-    {id: "t6-intake", tag: "Volvo T6", title: "T6 cold air intake · $139", body: "Stock mounting points, no cutting. Keeps every factory emissions hose connected.", fine: "No CARB EO number; not legal for sale or use in California.", cta: "See the install guide", url: "https://silvades.com/updates-blog/volvo-t6-cold-air-intake-install"},
-    {id: "photo", tag: "Car photo & video", title: "Photo and video of your car", body: "Reel $75 · Feature $150 · Showcase $250. Based in Washington, IL.", cta: "Book a shoot", url: "https://silvades.com/contact#photography"},
-    {id: "aerial", tag: "Aerial", title: "Drone photo and video", body: "FAA Part 107 certified. Aerial stills from $225, photo + motion from $375.", cta: "Plan a flight", url: "https://silvades.com/contact#aerial"},
-    {id: "e550", tag: "Mercedes E550", title: "E550 intake tubes · $79/pair", body: "Version 1. Long-term testing is in progress.", cta: "silvades.com", url: "https://silvades.com/"},
+    {id: "pa6gf", tag: "Materials", title: "PA6-GF is my flagship material", body: "Same material family as OEM under-hood parts. PETG, ABS and TPU where they fit better, on my enclosed Bambu Lab X1 Carbon.", cta: "Start a part", url: "https://silvades.com/contact#custom-parts"},
+    {id: "t6-intake", tag: "Volvo T6", title: "T6 cold air intake · $159", body: "Printed in PET-CF. Stock mounting points, no cutting. Keeps every factory emissions hose connected.", fine: "No CARB EO number. In California, for off-road use only.", cta: "See the install guide", url: "https://silvades.com/updates-blog/volvo-t6-cold-air-intake-install"},
+    {id: "photo", tag: "Car photo & video", title: "Photo and video of your car", body: "Reel $100 · Feature $250 · Showcase $450. Based in Washington, IL.", cta: "Book a shoot", url: "https://silvades.com/contact#photography"},
+    {id: "aerial", tag: "Aerial", title: "Drone photo and video", body: "FAA Part 107 certified. Aerial stills from $300, photo + motion from $500.", cta: "Plan a flight", url: "https://silvades.com/contact#aerial"},
+    {id: "e550", tag: "Mercedes E550", title: "E550 intake tubes · $115/pair", body: "Version 1. Long-term testing is in progress.", cta: "silvades.com", url: "https://silvades.com/"},
     {id: "made-by", tag: "Made by SilvaDes", title: "I built HyperDesk", body: "SilvaDes does custom parts, car photo and video, and aerial work out of Washington, IL.", cta: "silvades.com", url: "https://silvades.com/"},
     {id: "tiktok", tag: "Follow the builds", title: "Parts, installs and shoots", body: "On TikTok and Instagram: @silvadesllc.", cta: "Open TikTok", url: "https://www.tiktok.com/@silvadesllc"},
   ];

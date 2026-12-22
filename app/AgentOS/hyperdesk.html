@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>HyperDesk</title>
-<link rel="icon" href="/assets/hyperdesk.svg" type="image/svg+xml">
+<link rel="icon" href="/assets/hyperdesk.svg?v=2" type="image/svg+xml">
 <meta name="theme-color" content="#050505">
 <style>
 @font-face { font-family: "IBM Plex Sans"; src: url(/assets/fonts/IBMPlexSans.woff2) format("woff2"); font-weight: 100 700; font-display: swap }
@@ -15,7 +15,8 @@
   /* the SILVADES brand system (silvades.com): void black, one neon, Oxanium for display, Plex Mono for labels */
   --bg: #050505; --side: #0a0a0a; --raise: #121212; --raise2: #1a1a1a; --line: #222; --line2: #333;
   --text: #e0e0e0; --muted: #9a9a9a; --faint: #858585;  /* faint: 4.7:1 on --raise2, the darkest it may go for small text */
-  --accent: #39ff14; --accent2: #2bcc10; --glow: 0 0 20px #39ff1440; --ink: #050505; --warn: #f2b84b; --bad: #ff6b6b; --ok: var(--accent);
+  --accent: #39ff14; --accent2: #2bcc10; --info: #7ad7ff; --new: #b388ff;
+  --glow: 0 0 20px color-mix(in srgb, var(--accent) 25%, transparent); --glow2: 0 0 30px color-mix(in srgb, var(--accent) 40%, transparent); --glowt: 0 0 20px color-mix(in srgb, var(--accent) 30%, transparent); --ink: #050505; --warn: #f2b84b; --bad: #ff6b6b; --ok: #39ff14;
   --sans: "IBM Plex Sans", "Segoe UI", sans-serif; --mono: "IBM Plex Mono", Consolas, monospace; --disp: Oxanium, var(--sans);
   --r: 4px; --col: 780px; --ease: .14s ease;
   color-scheme: dark; font-family: var(--sans);
@@ -31,7 +32,7 @@ button, input, select, textarea { transition: background-color var(--ease), colo
 button:disabled { opacity: .4; cursor: default }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px }
 input, select, textarea { font: inherit; color: var(--text); background: var(--raise); border: 1px solid var(--line); border-radius: 3px; padding: 7px 10px; min-width: 0 }
-input:focus, select:focus, textarea:focus { outline: none; border-color: #39ff1480 }
+input:focus, select:focus, textarea:focus { outline: none; border-color: color-mix(in srgb, var(--accent) 50%, transparent) }
 svg.i { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; flex: none }
 .grow { flex: 1 } .muted { color: var(--muted) } .faint { color: var(--faint) } .small { font-size: 12.5px } .mono { font-family: var(--mono); font-size: 12.5px }
 .ok { color: var(--ok) } .warn { color: var(--warn) } .bad { color: var(--bad) }
@@ -43,7 +44,7 @@ svg.i { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-widt
 body.folded #side { border: 0; visibility: hidden }  /* out of the Tab order too, not only 0 px wide */
 .sidehead { display: flex; align-items: center; gap: 9px; padding: 20px 12px 20px 16px }
 .sidehead img { width: 22px; height: 22px }
-.wordmark { font: 700 14px/1 var(--disp); letter-spacing: 3px; text-transform: uppercase; color: var(--accent); text-shadow: 0 0 20px #39ff144d; white-space: nowrap }
+.wordmark { font: 700 14px/1 var(--disp); letter-spacing: 3px; text-transform: uppercase; color: var(--accent); text-shadow: var(--glowt); white-space: nowrap }
 .row { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 36px; padding: 7px 10px; border-radius: 3px; text-align: left; color: var(--muted); white-space: nowrap }
 .row:hover { background: var(--raise); color: var(--text) }
 .row.on { background: var(--raise2); color: var(--text); box-shadow: inset 2px 0 var(--accent) }
@@ -63,7 +64,7 @@ body.folded #side { border: 0; visibility: hidden }  /* out of the Tab order too
 
 /* main */
 /* column 2 always: on a narrow window the open sidebar is position: fixed, and main would otherwise take its 0 px column */
-main { grid-column: 2; display: flex; flex-direction: column; min-width: 0; height: 100vh; position: relative; background: radial-gradient(1100px 420px at 50% 120%, #39ff1412, transparent 62%) }
+main { grid-column: 2; display: flex; flex-direction: column; min-width: 0; height: 100vh; position: relative; background: radial-gradient(1100px 420px at 50% 120%, color-mix(in srgb, var(--accent) 7%, transparent), transparent 62%) }
 .top { height: 50px; display: flex; align-items: center; gap: 8px; padding: 0 14px; flex: none; border-bottom: 1px solid var(--line); margin-bottom: 8px }
 .top .title { font-weight: 500; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 50vw; flex-shrink: 1000 }  /* gives way before any notice */
 .iconbtn { width: 34px; height: 34px; display: grid; place-items: center; color: var(--muted); flex: none }
@@ -72,8 +73,8 @@ main { grid-column: 2; display: flex; flex-direction: column; min-width: 0; heig
 .iconbtn:hover { background: var(--raise); color: var(--text) }
 .pill { display: inline-flex; align-items: center; gap: 7px; padding: 6px 11px; color: var(--muted); font: 500 11.5px/1.4 var(--mono); flex: none; white-space: nowrap }
 .pill:hover { background: var(--raise); color: var(--text) }
-.pill.attn { color: var(--warn); background: #f2b84b14; box-shadow: inset 0 0 0 1px #f2b84b40 }
-.dot { width: 8px; height: 8px; border-radius: 50%; background: var(--ok); box-shadow: 0 0 6px #39ff1480; flex: none }
+.pill.attn { color: var(--warn); background: color-mix(in srgb, var(--warn) 8%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--warn) 25%, transparent) }
+.dot { width: 8px; height: 8px; border-radius: 50%; background: var(--ok); box-shadow: 0 0 6px color-mix(in srgb, var(--ok) 50%, transparent); flex: none }
 .dot.warn { background: var(--warn) } .dot.bad { background: var(--bad) } .dot.off { background: var(--faint) }
 .dot.warn, .dot.bad, .dot.off { box-shadow: none }
 #scroll { flex: 1; overflow-y: auto }
@@ -110,7 +111,7 @@ main { grid-column: 2; display: flex; flex-direction: column; min-width: 0; heig
 .md code { font-family: var(--mono); font-size: 13px; background: var(--raise2); padding: 1px 5px; border-radius: 3px }
 .md pre { background: var(--side); border: 1px solid var(--line); border-radius: var(--r); padding: 12px 14px; overflow: auto; margin: 0 0 12px }
 .md pre code { background: none; padding: 0; font-size: 12.8px; line-height: 1.55 }
-.md a, .page a { color: var(--text); text-decoration: underline; text-decoration-color: #39ff1466; text-underline-offset: 3px; cursor: pointer; transition: text-decoration-color var(--ease) }
+.md a, .page a { color: var(--text); text-decoration: underline; text-decoration-color: color-mix(in srgb, var(--accent) 40%, transparent); text-underline-offset: 3px; cursor: pointer; transition: text-decoration-color var(--ease) }
 .md a:hover, .page a:hover { text-decoration-color: var(--accent) }
 .md .cite { color: var(--accent); font-size: 11px; vertical-align: super; font-family: var(--mono) }
 .host { color: var(--faint); font-size: 12px }
@@ -132,7 +133,7 @@ main { grid-column: 2; display: flex; flex-direction: column; min-width: 0; heig
 /* composer */
 .dock { flex: none; padding: 6px 24px 14px }
 .composer { max-width: var(--col); margin: 0 auto; background: var(--raise); border: 1px solid var(--line); border-radius: 6px; padding: 12px 12px 8px 16px; box-shadow: 0 10px 30px #000a; transition: border-color var(--ease) }
-.composer:focus-within { border-color: #39ff1480 }
+.composer:focus-within { border-color: color-mix(in srgb, var(--accent) 50%, transparent) }
 .composer textarea { width: 100%; background: none; border: 0; padding: 2px 0 6px; resize: none; font-size: 15.5px; line-height: 1.5; max-height: 40vh }
 .cbar { display: flex; align-items: center; gap: 4px }
 .where { display: inline-flex; align-items: center; gap: 5px; padding: 6px 10px; color: var(--muted) }
@@ -140,7 +141,7 @@ main { grid-column: 2; display: flex; flex-direction: column; min-width: 0; heig
 .preview { font-size: 12.5px; color: var(--faint); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin-left: 6px }
 .preview b { color: var(--muted); font-weight: 500 }
 .send { width: 34px; height: 34px; background: var(--accent); color: var(--ink); display: grid; place-items: center; box-shadow: var(--glow) }
-.send:hover:not(:disabled) { background: var(--accent2); box-shadow: 0 0 30px #39ff1466 }
+.send:hover:not(:disabled) { background: var(--accent2); box-shadow: var(--glow2) }
 .send:disabled { background: var(--raise2); color: var(--faint); opacity: 1; box-shadow: none }
 .send svg.i { stroke-width: 2.2 }
 .mic { width: 34px; height: 34px; display: grid; place-items: center; color: var(--muted) }
@@ -176,7 +177,7 @@ main { grid-column: 2; display: flex; flex-direction: column; min-width: 0; heig
 .btn { border: 1px solid var(--line2); border-radius: 3px; padding: 5px 12px; font: 600 11.5px/1.6 var(--disp); letter-spacing: 1.5px; text-transform: uppercase; color: var(--text); background: var(--raise); white-space: nowrap }
 .btn:hover { border-color: var(--accent2); color: var(--accent) }
 .btn.go { background: var(--accent); color: var(--ink); border-color: var(--accent); box-shadow: var(--glow) }
-.btn.go:hover { background: var(--accent2); border-color: var(--accent2); color: var(--ink); box-shadow: 0 0 30px #39ff1466 }
+.btn.go:hover { background: var(--accent2); border-color: var(--accent2); color: var(--ink); box-shadow: var(--glow2) }
 .btn.danger { color: var(--bad) } .btn.danger:hover { border-color: var(--bad) }
 .btn.quiet { border-color: transparent; background: none; color: var(--muted) } .btn.quiet:hover { color: var(--accent); background: var(--raise) }
 .bar { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-bottom: 12px }
@@ -186,7 +187,7 @@ main { grid-column: 2; display: flex; flex-direction: column; min-width: 0; heig
 .seg button.on { background: var(--raise2); color: var(--accent) }
 .switch { position: relative; width: 44px; height: 24px; flex: none; border-radius: 12px; background: var(--raise2); box-shadow: inset 0 0 0 1px var(--line); transition: background .15s }
 .switch::after { content: ""; position: absolute; top: 3px; left: 3px; width: 18px; height: 18px; border-radius: 50%; background: var(--muted); transition: transform .15s, background .15s }
-.switch.on { background: #39ff1426; box-shadow: inset 0 0 0 1px var(--accent) }
+.switch.on { background: color-mix(in srgb, var(--accent) 15%, transparent); box-shadow: inset 0 0 0 1px var(--accent) }
 .switch.on::after { transform: translateX(20px); background: var(--accent) }
 .switch:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px }
 .meter { height: 8px; border-radius: 4px; background: var(--raise2); box-shadow: inset 0 0 0 1px var(--line); overflow: hidden; margin: 6px 0 4px }
@@ -196,7 +197,8 @@ main { grid-column: 2; display: flex; flex-direction: column; min-width: 0; heig
 .meterrow b { color: var(--text); font-weight: 500 }
 .steps { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 6px }
 .steps span { font: 500 10.5px/1.6 var(--mono); letter-spacing: 1px; text-transform: uppercase; padding: 1px 7px; border-radius: 2px; color: var(--faint); box-shadow: inset 0 0 0 1px var(--line) }
-.steps span.done { color: var(--ok); box-shadow: inset 0 0 0 1px #39ff1440 }
+.steps span.done { color: var(--ok); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 25%, transparent) }
+.steps span.warn { color: var(--warn) } .steps span.bad { color: var(--bad) }
 .steps span.now { color: var(--ink); background: var(--accent); animation: pulse 1.2s ease-in-out infinite }
 @keyframes pulse { 50% { opacity: .55 } }
 @media (prefers-reduced-motion: reduce) { .steps span.now { animation: none } .meter > i { transition: none } }
@@ -210,7 +212,7 @@ td.clip { max-width: 380px; overflow: hidden; text-overflow: ellipsis; white-spa
 .list .item .t { font-weight: 500 } .list .item .s { color: var(--faint); font-size: 12.5px; margin-top: 2px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
 .list .item .acts2 { display: flex; gap: 4px; opacity: .55; transition: opacity .12s } .list .item:hover .acts2, .list .item .acts2:focus-within { opacity: 1 }
 .tag { color: var(--muted); border: 1px solid var(--line); border-radius: 2px; padding: 1px 7px; white-space: nowrap }
-.tag.ok { color: var(--ok); border-color: #39ff1440 } .tag.warn { color: var(--warn); border-color: #f2b84b40 } .tag.bad { color: var(--bad); border-color: #ff6b6b40 }
+.tag.ok { color: var(--ok); border-color: color-mix(in srgb, var(--accent) 25%, transparent) } .tag.warn { color: var(--warn); border-color: color-mix(in srgb, var(--warn) 25%, transparent) } .tag.bad { color: var(--bad); border-color: color-mix(in srgb, var(--bad) 25%, transparent) }
 pre.box { background: var(--side); border: 1px solid var(--line); border-radius: var(--r); padding: 12px; font: 12px/1.5 var(--mono); white-space: pre-wrap; overflow: auto; margin: 0; max-height: 360px; color: var(--muted) }
 .thumbs { display: grid; gap: 8px; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)) }
 .thumbs button { padding: 0; aspect-ratio: 1; overflow: hidden; border-radius: 3px; background: var(--raise) }
@@ -227,7 +229,7 @@ details > summary:hover { color: var(--text) }
 .dialog { background: var(--raise); border: 1px solid var(--line2); border-radius: var(--r); width: min(760px, 92vw); max-height: 80vh; display: flex; flex-direction: column; box-shadow: 0 24px 60px #000c }
 .dialog .dh { padding: 14px 18px; font: 600 15px/1.3 var(--disp); letter-spacing: .5px; display: flex; align-items: center; gap: 10px }
 .dialog .db { padding: 0 18px 14px; overflow: auto } .dialog .df { padding: 12px 18px; border-top: 1px solid var(--line); display: flex; gap: 8px; justify-content: flex-end; align-items: center }
-#approve .dialog { border-color: #f2b84b66 }
+#approve .dialog { border-color: color-mix(in srgb, var(--warn) 40%, transparent) }
 #approve .what { font-size: 18px; font-weight: 500; color: var(--warn); margin: 6px 0 12px }
 #pal .dialog { width: min(620px, 92vw) }
 #pal input { width: 100%; font-size: 15px; padding: 15px 18px; border: 0; border-bottom: 1px solid var(--line); border-radius: var(--r) var(--r) 0 0; background: none }
@@ -236,7 +238,7 @@ details > summary:hover { color: var(--text) }
 #pal .it.on { background: var(--raise2); box-shadow: inset 2px 0 var(--accent) } #pal .it span:last-child { color: var(--faint); font: 10.5px/1.9 var(--mono); letter-spacing: 1px; text-transform: uppercase; white-space: nowrap }
 .toasts { position: fixed; left: 50%; bottom: 22px; transform: translateX(-50%); display: flex; flex-direction: column; gap: 8px; z-index: 70; align-items: center; pointer-events: none }
 .toast { background: var(--raise2); border: 1px solid var(--line2); border-left: 2px solid var(--accent); padding: 9px 14px; border-radius: 3px; font-size: 13px; box-shadow: 0 10px 30px #000c; max-width: 560px; white-space: pre-wrap; animation: pop .15s ease }
-.toast.err { border-color: #ff6b6b66; border-left-color: var(--bad) }
+.toast.err { border-color: color-mix(in srgb, var(--bad) 40%, transparent); border-left-color: var(--bad) }
 .gone { position: fixed; inset: 0; background: #000e; display: none; place-items: center; z-index: 80; text-align: center }
 .gone.open { display: grid; animation: fade .2s ease }
 .gone b { font: 700 16px/2 var(--disp); letter-spacing: 2px; text-transform: uppercase }
@@ -298,20 +300,20 @@ details > summary:hover { color: var(--text) }
   .col, .page { padding-left: 16px; padding-right: 16px } .dock { padding: 6px 12px 12px }
 }
 @media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important } }
-.access-panel { background: linear-gradient(110deg,#111a0e,var(--raise) 65%); border: 1px solid #39ff1433; padding: 26px; margin: 24px 0; border-radius: var(--r) }
+.access-panel { background: linear-gradient(110deg,color-mix(in srgb, var(--accent) 6%, var(--raise)),var(--raise) 65%); border: 1px solid color-mix(in srgb, var(--accent) 20%, transparent); padding: 26px; margin: 24px 0; border-radius: var(--r) }
 .access-panel h2 { margin: 7px 0 8px; font-family: var(--disp); font-size: 24px }
 #mtable, #tlist { overflow-x: auto } #tlist td:first-child { white-space: nowrap } #mtable td:first-child { max-width: 300px; overflow-wrap: anywhere }
 .access-switch,.vision-option { display: flex; align-items: center; gap: 24px; justify-content: space-between; padding: 18px 0; border-top: 1px solid var(--line2); cursor: pointer }
 .access-switch strong,.vision-option strong { display: block; font-size: 15px }
 .access-switch small,.vision-option small { display: block; color: var(--muted); margin-top: 5px; max-width: 640px }
-.access-switch input,.vision-option input { appearance: none; flex: 0 0 46px; width: 46px; height: 26px; border-radius: 20px; padding: 0; background: #2b2b2b; position: relative; cursor: pointer }
-.access-switch input::after,.vision-option input::after { content: ''; position: absolute; width: 18px; height: 18px; border-radius: 50%; background: #b5b5b5; top: 3px; left: 3px; transition: transform .15s }
-.access-switch input:checked,.vision-option input:checked { background: #39ff1428; border-color: var(--accent) }
+.access-switch input,.vision-option input { appearance: none; flex: 0 0 46px; width: 46px; height: 26px; border-radius: 20px; padding: 0; background: var(--line2); position: relative; cursor: pointer }
+.access-switch input::after,.vision-option input::after { content: ''; position: absolute; width: 18px; height: 18px; border-radius: 50%; background: var(--muted); top: 3px; left: 3px; transition: transform .15s }
+.access-switch input:checked,.vision-option input:checked { background: color-mix(in srgb, var(--accent) 16%, transparent); border-color: var(--accent) }
 .access-switch input:checked::after,.vision-option input:checked::after { transform: translateX(20px); background: var(--accent) }
-.vision-option { border: 1px solid #39ff1433; background: #39ff1407; padding: 16px; margin-top: 20px }
+.vision-option { border: 1px solid color-mix(in srgb, var(--accent) 20%, transparent); background: color-mix(in srgb, var(--accent) 3%, transparent); padding: 16px; margin-top: 20px }
 .vision-option .tag { display: inline-block; margin-top: 10px }
 .web-pill { border: 1px solid var(--line2); border-radius: 20px; font: 11px var(--mono); padding: 6px 10px; white-space: nowrap; color: var(--muted) }
-.web-pill[aria-checked=true] { border-color: #39ff1455; color: var(--accent); background: #39ff140b }
+.web-pill[aria-checked=true] { border-color: color-mix(in srgb, var(--accent) 33%, transparent); color: var(--accent); background: color-mix(in srgb, var(--accent) 4%, transparent) }
 .visual-review { margin: 18px 0; border-top: 1px solid var(--line2); padding-top: 14px }
 .visual-review summary { cursor: pointer; font-family: var(--disp); font-size: 17px }
 .evidence-grid { display: grid; grid-template-columns: repeat(auto-fit,minmax(230px,1fr)); gap: 14px; margin-top: 16px; max-height: 620px; overflow-y: auto }
@@ -320,11 +322,104 @@ details > summary:hover { color: var(--text) }
 .evidence-card>div { padding: 14px }.evidence-card .tag { display: inline-block; margin: 8px 0 0 }.evidence-card p { margin: 10px 0 }
 @media(max-width:700px) { .access-panel { padding: 18px }.web-pill { font-size: 9px; padding: 5px 7px }.access-switch,.vision-option { gap: 12px } }
 @media(prefers-reduced-motion:reduce) { .access-switch input::after,.vision-option input::after { transition: none } }
+/* Pricing: the rates bar always says which rates are in use, loudest for the built-in copy; neon for the total and Copy only */
+.qsrc { border: 1px solid var(--line); background: var(--side); border-radius: var(--r); padding: 10px 14px; margin-bottom: 20px; font-size: 13px }
+.qsrc ul { margin: 6px 0 0; padding-left: 18px; color: var(--warn); font-size: 12.5px }
+.qsrc.cache > .bar { color: var(--warn) }
+.qsrc.built-in, .qsrc.no-feed, .qsrc.no-rates { border-color: color-mix(in srgb, var(--warn) 60%, transparent); background: color-mix(in srgb, var(--warn) 8%, transparent); box-shadow: inset 3px 0 var(--warn) }
+.qsrc details { margin-top: 6px }
+.qfields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px 16px; margin-bottom: 4px }
+.qf { display: flex; flex-direction: column; gap: 6px; min-width: 0 } .qf .eyebrow, .qf .help { margin: 0 }
+.qcheck { display: flex; align-items: center; gap: 8px; margin-top: 14px; cursor: pointer }
+.qline { display: grid; grid-template-columns: minmax(0, 1fr) 128px 118px 92px 34px; gap: 10px; align-items: center; padding: 10px 0; border-bottom: 1px solid var(--line) }
+.qline .t { font-weight: 500; overflow-wrap: anywhere } .qline small { display: block; color: var(--faint); font-size: 11.5px; margin-top: 2px }
+.qline > b { text-align: right; font-weight: 500; font-variant-numeric: tabular-nums }
+.qline.gone { color: var(--faint) } .qline.gone s { color: var(--muted) } .qline.gone > b { color: var(--warn) }
+.qunit { display: flex; align-items: center; gap: 6px; min-width: 0 } .qunit input { width: 100%; font-variant-numeric: tabular-nums }
+.qunit span { color: var(--faint); font: 11px var(--mono); white-space: nowrap }
+.qrail { position: sticky; top: 12px }
+.qtotal { font: 700 40px/1.1 var(--disp); color: var(--accent); text-shadow: var(--glow); font-variant-numeric: tabular-nums; margin: 2px 0 14px }
+.qrows { margin: 0 0 10px } .qrows > div { display: flex; justify-content: space-between; gap: 12px; padding: 3px 0; font-size: 13px }
+.qrows dt { color: var(--muted) } .qrows dd { margin: 0; font-variant-numeric: tabular-nums } .qrows b { font-weight: 600 }
+.qgauge { border-top: 1px solid var(--line); margin-top: 14px; padding-top: 14px }
+.qeff { font: 600 22px/1.3 var(--disp); font-variant-numeric: tabular-nums; margin-top: 4px }
+.qgauge .meter { position: relative; overflow: visible } .qgauge .meter > i { background: var(--muted) } .qgauge .meter.due > i { background: var(--warn) }
+.qtick { position: absolute; top: -3px; width: 2px; height: 14px; margin-left: -1px; background: var(--text) }
+.qwarn { color: var(--warn); padding-left: 18px; margin: 12px 0 0; font-size: 13px }
+.qrail textarea { width: 100%; font: 12px/1.5 var(--mono); resize: vertical }
+@media (max-width: 700px) { .qfields { grid-template-columns: 1fr } .qline { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto 34px } .qline > div:first-child { grid-column: 1 / -1 } }
+/* look settings: data-glow / data-corners / data-motion on <html>, set from System > Look & feel (the theme's colours are inline vars) */
+:root[data-glow="off"] { --glow: none; --glow2: none; --glowt: none }
+:root[data-glow="off"] main { background: none }
+:root[data-corners="round"] { --r: 12px }
+:root[data-corners="round"] .btn, :root[data-corners="round"] input, :root[data-corners="round"] select, :root[data-corners="round"] textarea, :root[data-corners="round"] .seg, :root[data-corners="round"] .tag, :root[data-corners="round"] .toast { border-radius: 8px }
+:root[data-corners="round"] .composer { border-radius: 16px }
+:root[data-motion="calm"] *, :root[data-motion="calm"] *::after { transition: none !important; animation: none !important }
+.themes { display: grid; gap: 10px; grid-template-columns: repeat(5, minmax(0, 1fr)) }  /* 10 cards: two even rows */
+@media (max-width: 1180px) { .themes { grid-template-columns: repeat(2, minmax(0, 1fr)) } }
+.theme { text-align: left; padding: 0; overflow: hidden; border: 1px solid var(--line); border-radius: var(--r); background: var(--raise); display: flex; flex-direction: column }
+.theme:hover { border-color: var(--line2) } .theme.on { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent) }
+.theme .sw { display: flex; height: 54px; background: var(--tb); align-items: flex-end; gap: 6px; padding: 10px 12px; position: relative }
+.theme .sw i { display: block; border-radius: 3px } .theme .sw i:nth-child(1) { width: 46%; height: 60%; background: var(--tr); box-shadow: inset 0 0 0 1px var(--tl) }
+.theme .sw i:nth-child(2) { width: 22%; height: 10px; background: var(--ta); box-shadow: 0 0 12px var(--ta) } .theme .sw i:nth-child(3) { width: 14%; height: 10px; background: var(--tn) }
+.theme b { font: 600 13px/1.3 var(--sans); padding: 9px 12px 0; color: var(--text) } .theme small { padding: 2px 12px 11px; color: var(--muted); font-size: 12px; line-height: 1.4 }
+.theme .on-mark { position: absolute; top: 8px; right: 10px; font: 700 10px/1 var(--mono); letter-spacing: 1.2px; color: var(--ta); text-transform: uppercase }
+.lookopts { display: flex; flex-wrap: wrap; gap: 18px; align-items: center; margin-top: 14px } .lookopts label { display: flex; gap: 8px; align-items: center }
+.seg button.on { background: var(--raise2); color: var(--accent) }
+/* colour coding: purple "new" means it happened since you last opened this page; timeline kinds keep one colour each */
+.tag.new { color: var(--new); border-color: color-mix(in srgb, var(--new) 45%, transparent) }
+tr.isnew td:first-child { box-shadow: inset 2px 0 var(--new) }
+.kind { font: 500 10.5px/1.4 var(--mono); letter-spacing: 1.2px; text-transform: uppercase }
+.kind.task { color: var(--new) } .kind.agent { color: var(--info) } .kind.desk { color: var(--accent) } .kind.update { color: var(--warn) }
+tr.failed td.clip { color: var(--bad) }
 </style>
+<script>
+// ---------- look: colour themes (moods) and look settings. Here in <head> so the page never flashes the wrong colours.
+// Each theme is a full set of the :root colour variables; "daily" picks a different one each day. Saved in localStorage.
+const THEMES = [
+  {id: "neon", name: "SilvaDes Neon", mood: "The house look: void black and one neon green.", v: {bg: "#050505", side: "#0a0a0a", raise: "#121212", raise2: "#1a1a1a", line: "#222", line2: "#333", text: "#e0e0e0", muted: "#9a9a9a", faint: "#858585", accent: "#39ff14", accent2: "#2bcc10", ink: "#050505", warn: "#f2b84b", bad: "#ff6b6b", ok: "#39ff14", info: "#7ad7ff", new: "#b388ff"}},
+  {id: "forest", name: "Forest Floor", mood: "Moss, pine and late sun. Silva means forest.", v: {bg: "#0a0f0b", side: "#0d140f", raise: "#131c15", raise2: "#1a261c", line: "#24332a", line2: "#34473a", text: "#e3eadf", muted: "#a2b1a2", faint: "#8a9a8a", accent: "#8fd694", accent2: "#6fbf75", ink: "#0a0f0b", warn: "#e8b04b", bad: "#ff7a6b", ok: "#8fd694", info: "#8cc8ff", new: "#d0a8ff"}},
+  {id: "midnight", name: "Midnight Ice", mood: "Cold navy and glacier blue. Calm late-night focus.", v: {bg: "#060a12", side: "#0a1020", raise: "#0f1729", raise2: "#152038", line: "#1f2c46", line2: "#2c3d5e", text: "#dde6f5", muted: "#97a6c0", faint: "#8494b0", accent: "#5cc8ff", accent2: "#38a8e6", ink: "#04101c", warn: "#ffc861", bad: "#ff6b81", ok: "#5ee6a0", info: "#b6f09c", new: "#ffb86b"}},
+  {id: "synthwave", name: "Synthwave", mood: "Purple dusk, hot pink and chrome. Loud on purpose.", v: {bg: "#0d0616", side: "#12091f", raise: "#1a0e2b", raise2: "#231338", line: "#33204d", line2: "#4a2f6b", text: "#f1e6ff", muted: "#b9a3d4", faint: "#a28dc0", accent: "#ff4fd8", accent2: "#d53bb4", ink: "#12001a", warn: "#ffd166", bad: "#ff5c7a", ok: "#5ef2a0", info: "#5ef2ff", new: "#ffd166"}},
+  {id: "ember", name: "Ember Workshop", mood: "Charcoal and forge orange, like the print bay at night.", v: {bg: "#0c0907", side: "#110d0a", raise: "#19130f", raise2: "#221a14", line: "#30251c", line2: "#44352a", text: "#f0e6dc", muted: "#b5a496", faint: "#9e8d7f", accent: "#ff8a2a", accent2: "#e06d10", ink: "#160800", warn: "#ffd166", bad: "#ff5f56", ok: "#8bd450", info: "#7ad7ff", new: "#c3a6ff"}},
+  {id: "nightdrive", name: "Night Drive", mood: "Black leather and dash-light gold.", v: {bg: "#070707", side: "#0c0c0b", raise: "#141412", raise2: "#1c1b18", line: "#2a2924", line2: "#3a3830", text: "#ece7da", muted: "#aaa496", faint: "#918b7d", accent: "#f2c14e", accent2: "#d9a62e", ink: "#141000", warn: "#ff9f43", bad: "#ff6b6b", ok: "#8bd450", info: "#7ad7ff", new: "#b388ff"}},
+  {id: "carbon", name: "Carbon", mood: "No colour, only greys and white. Quiet and serious.", v: {bg: "#0b0b0c", side: "#101012", raise: "#17171a", raise2: "#1e1e22", line: "#2a2a2f", line2: "#3a3a40", text: "#e6e6e9", muted: "#a2a2aa", faint: "#8c8c94", accent: "#f2f2f2", accent2: "#cfcfd4", ink: "#0b0b0c", warn: "#f2b84b", bad: "#ff6b6b", ok: "#8bd450", info: "#9ecbff", new: "#c3a6ff"}},
+  {id: "sakura", name: "Sakura Dusk", mood: "Soft blossom pink on plum. Gentle on the eyes.", v: {bg: "#120c12", side: "#170f17", raise: "#1f1520", raise2: "#281b29", line: "#382739", line2: "#4d364e", text: "#f5e9f1", muted: "#c3a9bb", faint: "#aa93a4", accent: "#ff9ec7", accent2: "#f07fb0", ink: "#1a0710", warn: "#ffcf7a", bad: "#ff6b6b", ok: "#8fe3a0", info: "#9fd8ff", new: "#8fe3c3"}},
+  {id: "paper", name: "Daylight Paper", mood: "Warm paper and dark ink, for bright rooms.", light: true, v: {bg: "#f4f1ea", side: "#ebe7dd", raise: "#fbfaf6", raise2: "#efebe2", line: "#dcd6c8", line2: "#c3bcab", text: "#1c1a16", muted: "#59554c", faint: "#655f55", accent: "#0f7a35", accent2: "#0b5f29", ink: "#ffffff", warn: "#9a6100", bad: "#c0392b", ok: "#0f7a35", info: "#0369a1", new: "#6d28d9"}},
+];
+const LOOK_DEFAULT = {theme: "neon", glow: "on", corners: "sharp", motion: "full"};
+function lookGet() { try { return {...LOOK_DEFAULT, ...JSON.parse(localStorage.getItem("look") || "{}")}; } catch { return {...LOOK_DEFAULT}; } }
+function lookTheme(look = lookGet()) {  // "daily": the day of the year picks one, the light one left out so the room is never a surprise
+  if (look.theme !== "daily") return THEMES.find(t => t.id === look.theme) || THEMES[0];
+  const dark = THEMES.filter(t => !t.light), d = new Date(), day = Math.floor((d - new Date(d.getFullYear(), 0, 0)) / 864e5);
+  return dark[day % dark.length];
+}
+function lookApply() {
+  const look = lookGet(), t = lookTheme(look), root = document.documentElement;
+  for (const [k, v] of Object.entries(t.v)) root.style.setProperty("--" + k, v);
+  root.style.colorScheme = t.light ? "light" : "dark";
+  root.dataset.glow = look.glow; root.dataset.corners = look.corners; root.dataset.motion = look.motion;
+  document.querySelector('meta[name="theme-color"]')?.setAttribute("content", t.v.bg);
+  const f = document.getElementById("adash");  // the Analytics dashboard frame takes the same colours
+  if (f && f.contentWindow) f.contentWindow.postMessage({sdaTheme: lookFrameVars(t)}, "*");
+}
+function lookFrameVars(t) {  // HyperDesk's colours in the dashboard's own variable names
+  const v = t.v, light = !!t.light, mix = (c, p) => `color-mix(in srgb, ${c} ${p}%, transparent)`;
+  return {"color-scheme": light ? "light" : "dark", "--page": "transparent", "--surface": v.side, "--ink": v.text, "--ink2": light ? v.muted : v.text,
+    "--muted": v.muted, "--grid": v.line, "--axis": v.line2, "--series": v.accent, "--up": v.ok, "--down": v.bad, "--ring": v.line,
+    "--good": v.ok, "--warning": v.warn, "--critical": v.bad, "--serious": v.warn, "--new": v.new,
+    ...(light ? {"--c-tiktok": "#0aa8a2", "--c-instagram": "#d62976", "--c-youtube": "#e02424", "--c-facebook": "#1877f2", "--c-web": v.accent, "--c-shop": "#b27700"} : {"--c-web": v.accent})};
+}
+function lookSet(change) {
+  try { localStorage.setItem("look", JSON.stringify({...lookGet(), ...change})); } catch {}
+  lookApply();
+}
+lookApply();
+</script>
 </head>
 <body>
 <aside id="side" aria-label="Sidebar">
-  <div class="sidehead"><img src="/assets/hyperdesk.svg" alt=""><span class="wordmark">HyperDesk</span><span class="grow"></span>
+  <div class="sidehead"><img src="/assets/hyperdesk.svg?v=2" alt=""><span class="wordmark">HyperDesk</span><span class="grow"></span>
     <button class="iconbtn" data-js="fold" title="Hide sidebar" aria-label="Hide sidebar"><svg class="i" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M9 4v16"/></svg></button></div>
   <div class="sidebody">
     <button class="row newrow" data-js="new"><svg class="i" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>New conversation<span class="k">Ctrl Shift O</span></button>
@@ -353,6 +448,7 @@ details > summary:hover { color: var(--text) }
       <div class="cbar">
         <button class="where" id="where" data-js="wheremenu" title="Where it runs"><span id="wherelabel">Auto</span><svg class="i" viewBox="0 0 24 24" style="width:14px;height:14px"><path d="m6 9 6 6 6-6"/></svg></button>
         <button class="web-pill" id="webstate" data-js="localwebtoggle" role="switch" aria-checked="false" title="Public web research for local models; unrestricted models are enabled separately in Models">Local web · off</button>
+        <button class="web-pill" id="paidstate" data-js="paidtoggle" role="switch" aria-checked="true" hidden>Paid API</button>
         <span class="preview" id="preview"></span><span class="grow"></span>
         <button class="mic" data-js="attachmenu" title="Attach files or a folder (or drop them here, or paste a screenshot)" aria-label="Attach"><svg class="i" viewBox="0 0 24 24"><path d="m20.5 11.5-8.3 8.3a5 5 0 0 1-7.1-7.1l8.6-8.6a3.3 3.3 0 0 1 4.7 4.7l-8.6 8.6a1.7 1.7 0 0 1-2.4-2.4l7.9-7.9"/></svg></button>
         <button class="mic" data-js="mic" data-target="#ask" title="Speak (transcribed on this PC)" aria-label="Voice input"><svg class="i" viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21"/></svg></button>
@@ -362,11 +458,11 @@ details > summary:hover { color: var(--text) }
     <div class="fine" id="fine">Choose Auto for everyday requests, Local team for a second opinion, or Improve HyperDesk to change the app.</div>
   </div>
 </main>
-<div class="menu" id="menu" role="menu"></div>
+<div class="menu" id="menu" role="menu" tabindex="-1"></div>
 <div class="toasts" id="toasts" role="status" aria-live="polite"></div>
-<div class="overlay" id="pal"><div class="dialog"><input id="palq" placeholder="Search conversations, pages and commands" autocomplete="off" aria-label="Search"><div class="list" id="pall"></div></div></div>
-<div class="overlay" id="modal"><div class="dialog"><div class="dh" id="mh"></div><div class="db" id="mb"></div><div class="df" id="mf"></div></div></div>
-<div class="overlay" id="approve" role="alertdialog" aria-labelledby="ah"><div class="dialog"><div class="dh" id="ah"><span class="dot warn"></span>The research agent asks first</div><div class="db" id="ab"></div><div class="df" id="af"></div></div></div>
+<div class="overlay" id="pal" role="dialog" aria-modal="true" aria-label="Search"><div class="dialog"><input id="palq" placeholder="Search conversations, pages and commands" autocomplete="off" aria-label="Search"><div class="list" id="pall"></div></div></div>
+<div class="overlay" id="modal" role="dialog" aria-modal="true" aria-labelledby="mh" tabindex="-1"><div class="dialog"><div class="dh" id="mh"></div><div class="db" id="mb"></div><div class="df" id="mf"></div></div></div>
+<div class="overlay" id="approve" role="alertdialog" aria-modal="true" aria-labelledby="ah" tabindex="-1"><div class="dialog"><div class="dh" id="ah"><span class="dot warn"></span>The research agent asks first</div><div class="db" id="ab"></div><div class="df" id="af"></div></div></div>
 <div class="gone" id="gone"><div><b>HyperDesk stopped.</b><br><span class="muted">Close this window and start HyperDesk again from its shortcut.</span></div></div>
 
 <script src="/assets/silvades.js"></script>
@@ -402,6 +498,12 @@ const I = {  // icons, one stroke style
   activity: '<path d="M3 12h4l3-8 4 16 3-8h4"/>',
   analytics: '<path d="M3 20h18M6 16v-4M11 16V8M16 16v-6M20 16V5"/>',
   sites: '<rect x="3" y="4" width="18" height="13" rx="2"/><path d="M8 21h8M12 17v4M6 11h3l2-3 2 5 2-2h3"/>',
+  leads: '<circle cx="10.5" cy="10.5" r="6.5"/><path d="m20 20-4.8-4.8M8 10.5h5M10.5 8v5"/>',
+  pricing: '<path d="M3 3h8l10 10-8 8L3 11z"/><circle cx="7.5" cy="7.5" r="1.5"/>',
+  locations: '<path d="M12 21s-6-5.5-6-11a6 6 0 0 1 12 0c0 5.5-6 11-6 11z"/><circle cx="12" cy="10" r="2.2"/>',
+  myapps: '<path d="M7 9V3h10v6"/><rect x="3" y="9" width="18" height="8" rx="2"/><path d="M7 14h10v7H7z"/>',
+  radios: '<path d="M9 7V2"/><rect x="6" y="7" width="12" height="15" rx="2"/><path d="M9 11h6M9 15h6M9 18h6"/>',
+  finals: '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="m10 9 5 3-5 3z"/>',
   system: '<path d="M4 6h9M17 6h3M4 12h3M11 12h9M4 18h11M19 18h1"/><circle cx="15" cy="6" r="2"/><circle cx="9" cy="12" r="2"/><circle cx="17" cy="18" r="2"/>',
   answer: '<path d="M4 5h16v11H9l-5 4z"/>', research: '<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c3 3.5 3 14.5 0 18M12 3c-3 3.5-3 14.5 0 18"/>',
   image: '<rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="10" r="2"/><path d="m21 16-5-5-9 9"/>',
@@ -430,12 +532,31 @@ function toast(text, err) {
 async function act(payload, quiet) {  // true when the server accepted it, so callers keep typed text on a refusal
   try {
     const r = await api("action", payload);
-    if (["update", "update_check", "smoke", "bench", "merge", "rollback", "undo", "improve", "video.edit", "analytics.sync", "sites.check", "sites.sync"].includes(payload.do)) startLog();
+    if (["update", "update_check", "smoke", "selftest", "merge.abort", "card.plan", "card.sort", "audio.get", "bench", "merge", "rollback", "undo", "improve", "video.edit", "analytics.sync", "sites.check", "sites.sync", "sites.report", "leads.run", "outreach.send", "outreach.research", "lb.run"].includes(payload.do)) startLog();
     if (!quiet) toast(r.message || "Done");
     poll();
     return true;
   } catch (e) { toast(e.message, true); return false; }
 }
+
+// ---------- errors the self-check can see (2026-11-11): what breaks in this page goes to HyperDesk's error log through
+// POST /api/clienterror, as "ErrorName: message", its stack and the page it happened on. At most 5 a page load, each
+// message once, so a draw that throws on every poll is one entry. Nothing is ever said about a report that failed: it is
+// swallowed, which is also how a HyperDesk from before this route (it answers 404) is left alone
+let reports = 0;
+const reported = new Set();
+function report(e) {
+  try {
+    const message = (e?.name && e.message !== undefined ? `${e.name}: ${e.message}` : String(e?.message ?? e)).slice(0, 500);
+    if (!message || reports >= 5 || reported.has(message)) return;
+    reports++; reported.add(message);
+    let view = "starting";  // an error from before `page` exists: the script was still loading
+    try { view = page || "conversation"; } catch {}
+    api("clienterror", {message, stack: String(e?.stack || "").slice(0, 4000), view}).catch(() => {});
+  } catch {}
+}
+addEventListener("error", e => report(e.error || e.message));
+addEventListener("unhandledrejection", e => report(e.reason));
 
 // ---------- markdown: escape everything first, then add a small closed set of tags (no raw HTML ever passes)
 function md(src) {
@@ -457,7 +578,8 @@ function md(src) {
     .replace(/\[([^\]\n]+)\]\((https?:\/\/(?:[^()\s]|\([^()\s]*\))+)\)/g, (_, text, url) => {
       // undo esc() for the two a valid address can hold; a raw " < > is never one, so none reaches Edge's command line
       const u = url.replace(/&amp;/g, "&").replace(/&#39;/g, "'");
-      blocks.push(`<a${attrs({do: "browser.open", name: "Edge", url: u})} title="${esc(u)}">${text}</a><span class="host"> (${esc(host(u))})</span>`);
+      // no href (the click opens Edge; this page never navigates): tabindex puts it in the Tab order, the keydown handler clicks it
+      blocks.push(`<a${attrs({do: "browser.open", name: "Edge", url: u})} tabindex="0" role="link" title="${esc(u)}">${text}</a><span class="host"> (${esc(host(u))})</span>`);
       return `\u0000${blocks.length - 1}\u0000`;  // set aside: the citation pass below must not reach into its attributes
     })
     .replace(/\[(\d{1,2})\]/g, '<span class="cite">[$1]</span>');
@@ -474,19 +596,23 @@ async function poll() {
   if (polling) return;  // a slow status call (tasklist, nvidia-smi) must not pile up behind the 4 s timer
   polling = true;
   try {
-    S = await api("status");
-    if (S.share) Object.assign(TOOLS, {video: "Quick edit", analytics: "Post trends"});  // the lite build's own two tools
+    // two tries apart (2026-11-11): only an unanswered call counts toward "HyperDesk stopped". A draw that throws used to
+    // land in the same catch, where the count had just been reset: the page stood still without a word, on every poll
+    try { S = await api("status"); }
+    catch { if (++fails >= 2) $("#gone").classList.add("open"); return; }
     fails = 0;
     $("#gone").classList.remove("open");
-    renderStatus();
-    renderApproval();
-    const c = S.command;
-    if (c.running && (c.title !== lastCmd || !logActive)) startLog();  // a newly seen run: each run starts a fresh log file
-    lastCmd = c.title;
-    if (thread && !page && S.jobs.running + S.jobs.queued && !threadTimer) loadThread();
-    VIEWS[page]?.live?.();
-  } catch (e) { if (++fails >= 2) $("#gone").classList.add("open"); }
-  finally { polling = false; }
+    try {
+      if (S.share) Object.assign(TOOLS, {video: "Quick edit", analytics: "Post trends"});  // the lite build's own two tools
+      renderStatus();
+      renderApproval();
+      const c = S.command;
+      if (c.running && (c.title !== lastCmd || !logActive)) startLog();  // a newly seen run: each run starts a fresh log file
+      lastCmd = c.title;
+      if (thread && !page && S.jobs.running + S.jobs.queued && !threadTimer) loadThread();
+      VIEWS[page]?.live?.();
+    } catch (e) { report(e); }  // into the error log, once; the next poll draws again
+  } finally { polling = false; }
 }
 function renderStatus() {
   if (!S) return;
@@ -520,6 +646,10 @@ function statusMenu(anchor) {
     ${S.loaded.map(m => `<div class="mi" style="cursor:default">${esc(m.name)}<small>${gb(m.vram)} GB ${btn("Unload", {do: "model.unload", name: m.name}, "btn quiet")}</small></div>`).join("")}
     <div class="sep"></div><div class="hd">Services</div>${svc}
     ${S.share ? "" : `<div class="sep"></div><div class="block muted">Cloud calls today: ${S.calls} of ${S.cap} · Claude ${health("claude")[1] === "PASS" ? "signed in" : "?"} · Codex ${health("codex")[1] === "PASS" ? "signed in" : "?"}</div>`}
+    ${S.share ? "" : `<div class="sep"></div><div class="hd">Screen recording (OBS, to C:\\Recordings)</div>
+    <button class="mi" data-do="screen.start" data-mode="gaming">● Record gaming<small>60 fps + game sound</small></button>
+    <button class="mi" data-do="screen.start" data-mode="3d">● Record 3D modeling<small>30 fps, whole screen</small></button>
+    <button class="mi" data-do="screen.stop">■ Stop recording<small>or F18 / F19</small></button>`}
     <div class="sep"></div>
     <button class="mi" data-do="models.unload">Unload all models</button>
     <button class="mi bad" data-do="stop_all" data-confirm="${S.share ? "Stop all AI: Ollama, running jobs and HyperDesk itself? (before gaming)" : "Kill all AI: Ollama, Open WebUI, ComfyUI, OmniRoute, running jobs and HyperDesk itself? (before gaming)"}">Stop all AI (before gaming)</button>`);
@@ -528,19 +658,24 @@ function statusMenu(anchor) {
 // ---------- sidebar: tools behind it, then the conversations
 const ATABS = {  // the Analytics page's tabs: name, and what is on each (shown under the bar; Ctrl K searches it)
   overview: ["Overview", "The week at a glance: total views, silvades.com and the shop, alerts, next moves and every account."],
+  alltime: ["All time", "Everything since day one: lifetime views, likes and followers per account, by year and month, the top 25 posts ever, silvades.com and shop totals."],
   trends: ["Trends", "What's moving now: new videos' early read, views gained in the last 24 hours, older posts picking up again."],
   topics: ["Topics", "What works on each account: content types, hashtags and formats, YouTube searches, TikTok vs Instagram."],
   videos: ["Videos", "Search and sort every video and see channel activity; below, the scorecard, the best day, time and length to post, and top posts."],
   web: ["Website & shop", "silvades.com visits, shop revenue and orders, the bio-link funnel, traffic sources, landing pages, channels and devices."],
   sources: ["Sync & sources", "Automatic sync on or off, each source's last sync, and the sync console."],
 };
-const TOOLS = {knowledge: "Knowledge", projects: "Projects", tasks: "Tasks", images: "Images", studio: "Record & clip", video: "Video editor", analytics: "Video & site analytics", sites: "Website monitor", models: "Models", apps: "Apps & APIs", activity: "AI usage & activity", system: "System"};
+const TOOLS = {clients: "Clients", inbox: "Inbox", books: "Books", crm: "CRM", voicemail: "Calls & voicemail", knowledge: "Knowledge", projects: "Projects", tasks: "Tasks", images: "Images", studio: "Record & clip", video: "Video editor", finals: "Animations", analytics: "Video & site analytics", sites: "All websites", leads: "Lead finder", pricing: "Pricing", locations: "Shoot locations", radios: "Crew radios", myapps: "Print & my apps", models: "Models", apps: "Apps & APIs", activity: "AI usage & activity", system: "System"};
 function renderTools() {
   $("#wrapbtn").hidden = !thread || !!page;  // every view change passes through here
-  const groups = [["Create & measure", ["studio", "video", "images", "analytics", "sites"]], ["Workspace", ["knowledge", "projects", "tasks"]], ["Manage", ["models", "apps", "activity", "system"]]]
+  const groups = [['Silv<span class="sa">A</span>ccount', ["clients", "inbox", "books", "crm", "voicemail"]], ["Websites", ["sites"]], ["Create & measure", ["studio", "video", "finals", "images", "analytics", "leads", "pricing", "locations", "radios", "myapps"]], ["Workspace", ["knowledge", "projects", "tasks"]], ["Manage", ["models", "apps", "activity", "system"]]]
     .map(([label, keys]) => [label, keys.filter(k => !hides(k))]).filter(([, keys]) => keys.length);
-  put($("#tools"), groups.map(([label, keys]) => `<div class="label">${label}</div>` + keys.map(k => `<button class="row ${page === k ? "on" : ""}" data-page="${k}" ${page === k ? 'aria-current="page"' : ""}>${icon(k)}${TOOLS[k]}${k === "tasks" && S?.awaiting ? `<span class="n">${S.awaiting}</span>` : ""}</button>`).join("")).join(""));
+  if (S && !hides("sites") && !siteNav) { siteNav = []; api("sites").then(r => { siteNav = Array.isArray(r?.sites) ? r.sites : []; renderTools(); }).catch(() => {}); }  // once: the site rows (never again, whatever comes back)
+  // each site gets its own row under All websites: it opens the same page with that site's detail below
+  const siteRows = k => k === "sites" ? (siteNav || []).map(s => `<button class="row" data-page="sites" data-site="${esc(s.id)}" style="padding-left:34px">${esc(s.name)}</button>`).join("") : "";
+  put($("#tools"), groups.map(([label, keys]) => `<div class="label">${label}</div>` + keys.map(k => `<button class="row ${page === k ? "on" : ""}" data-page="${k}" ${page === k ? 'aria-current="page"' : ""}>${icon(k)}${TOOLS[k]}${k === "tasks" && S?.awaiting ? `<span class="n">${S.awaiting}</span>` : ""}</button>` + siteRows(k)).join("")).join(""));
 }
+let siteNav = null;
 let threadList = [];
 async function loadThreads() {
   threadList = await api("threads").catch(() => threadList);
@@ -606,7 +741,12 @@ async function loadThread(jump) {
   clearTimeout(threadTimer); threadTimer = null;
   if (!thread || page) return;
   const want = thread, list = await api("thread?id=" + encodeURIComponent(thread)).catch(() => null);
-  if (!list || want !== thread || page) return;  // Ben moved on while it loaded
+  if (want !== thread || page) return;  // Ben moved on while it loaded
+  if (!list) {  // one failed read: look again while a job on screen is still shown as working. The status poll only restarts
+    // this while the server has live jobs, so a job that ended meanwhile would sit on "Thinking" until the page was reopened
+    if (jobs.some(j => ["queued", "running"].includes(j.state))) { clearTimeout(threadTimer); threadTimer = setTimeout(loadThread, 2000); }
+    return;
+  }
   const scroller = $("#scroll"), atEnd = scroller.scrollTop + scroller.clientHeight >= scroller.scrollHeight - 80;
   const finished = list.filter(j => !["queued", "running"].includes(j.state) && ["queued", "running"].includes(jobs.find(x => x.id === j.id)?.state));
   jobs = list;
@@ -641,6 +781,14 @@ function renderTurns() {
     }
   }
 }
+// Where a change is on its way to "ready to apply", in plain words: the bar and labels the self-repair test uses
+const TSTEPS = [["Getting ready", ["RECEIVED", "CLASSIFIED", "CONTEXT_BUILDING", "PLANNING"]], ["Writing the change", ["EXECUTING"]], ["Testing it", ["VALIDATING"]], ["Checking the work", ["REVIEWING"]], ["Ready for you", ["AWAITING_APPROVAL"]]];
+function taskBar(state) {
+  const at = TSTEPS.findIndex(s => s[1].includes(state)), ready = at === TSTEPS.length - 1;
+  if (at < 0) return "";  // done, failed, discarded: the tag says it
+  return `<div class="meter" role="progressbar" aria-label="Task progress: ${TSTEPS[at][0]}" aria-valuemin="0" aria-valuemax="${TSTEPS.length}" aria-valuenow="${at + 1}"><i style="width:${(at + 1) / TSTEPS.length * 100}%"></i></div>
+    <div class="steps">${TSTEPS.map(([label], i) => `<span class="${i < at || ready ? "done" : i === at ? "now" : ""}">${label}</span>`).join("")}</div>`;
+}
 function jobHtml(j) {
   const live = ["queued", "running"].includes(j.state);
   const meta = `<div class="meta">${icon(j.kind, "width:15px;height:15px")}<b>${esc(KIND[j.kind] || j.kind)}</b>${ROUTE(j) ? `<span>·</span><span class="why" title="${esc(j.why)}">${esc(ROUTE(j))}</span>` : ""}<span>${j.state === "queued" ? "· waiting for a free lane" : j.seconds ? `· ${esc(j.seconds)} s` : ""}</span></div>`;
@@ -654,12 +802,12 @@ function jobHtml(j) {
       body = `<div class="md">${md(text.join("\n"))}</div>` + (src.length ? `<div class="sources">${src.map(m => btn(`${esc(m[1])}. ${esc(m[2] || m[3])} <span class="host">${esc(host(m[3]))}</span>`, {do: "browser.open", name: "Edge", url: m[3]}, "")).join("")}</div>` : "");
     }
   } else if (j.kind === "image") {
-    body = j.files.length ? `<div class="imgs">${j.files.map(n => `<img alt="${esc(j.text)}" loading="lazy" data-js="zoom" data-name="${esc(n)}" src="/api/image/file?name=${encodeURIComponent(n)}&t=${T}">`).join("")}</div>`
+    body = j.files.length ? `<div class="imgs">${j.files.map(n => `<img alt="${esc(j.text)}" loading="lazy" tabindex="0" role="button" data-js="zoom" data-name="${esc(n)}" src="/api/image/file?name=${encodeURIComponent(n)}&t=${T}">`).join("")}</div>`
       : live ? `<div class="thinking">${j.output ? esc(j.output) : "Starting the image engine"}</div>` : "";
   } else if (j.kind === "code") {
     const waiting = j.task_state === "AWAITING_APPROVAL";  // the task's state now: after a merge the buttons go
     const tail = j.output.split("\n").filter(l => l.trim()).slice(waiting ? -8 : -6).join("\n");
-    body = (tail ? `<div class="log">${esc(tail)}</div>` : live ? '<div class="thinking">Preparing the task</div>' : "")
+    body = (live || waiting ? taskBar(j.task_state) : "") + (tail ? `<div class="log">${esc(tail)}</div>` : live ? '<div class="thinking">Preparing the task</div>' : "")
       + (waiting && j.task ? `<div class="acts" style="opacity:1;margin-top:8px">${btn("Apply update", {do: "merge", id: j.task, confirm: `Apply this tested change? For changes to HyperDesk, close and reopen the app afterward to use the update.`}, "btn go")}${btn("Discard proposal", {do: "rollback", id: j.task, confirm: `Discard this proposed change? Your current app stays as it is.`}, "btn quiet")}${btn("Details", {js: "inspect", id: j.task}, "btn quiet")}</div>` : "");
   } else if (j.kind === "open" || j.kind === "studio") body = j.output ? `<div class="muted">${icon("check", "width:15px;height:15px;vertical-align:-3px;color:var(--ok)")} ${esc(j.output)}</div>`
     : live && j.kind === "studio" ? '<div class="thinking">Editing your recording</div>' : "";
@@ -774,7 +922,7 @@ async function wrapUp() {
   catch (e) { if ($("#mh").textContent === "Wrap up") $("#mb").innerHTML = `<p class="bad">${esc(e.message)}</p>`; return; }
   if (!$("#modal").classList.contains("open") || $("#mh").textContent !== "Wrap up") return;  // closed meanwhile
   $("#mb").innerHTML = `<p class="small muted" style="margin-top:0">Drafted by ${esc(w.model)}. Change anything; nothing is kept until you save.</p>
-    <div class="form"><label for="wtitle">Handoff</label><input id="wtitle" value="${esc(w.title)}"><span></span><textarea id="wtext" rows="10">${esc(w.handoff)}</textarea>
+    <div class="form"><label for="wtitle">Handoff</label><input id="wtitle" value="${esc(w.title)}"><span></span><textarea id="wtext" aria-label="Handoff text" rows="10">${esc(w.handoff)}</textarea>
     <label>Remember</label><div>${w.facts.length ? w.facts.map(f => `<label class="small" style="display:flex;gap:8px;align-items:flex-start;margin:4px 0"><input type="checkbox" class="wfact" checked value="${esc(f)}">${esc(f)}</label>`).join("") : '<span class="muted small">Nothing new about you in this one.</span>'}</div></div>`;
   $("#mf").innerHTML = `${btn("Cancel", {js: "close"}, "btn quiet")}${btn("Save", {js: "wrapsave"}, "btn go")}`;
 }
@@ -796,21 +944,32 @@ async function saveNote(d) {
   if (await act({do: "knowledge.save", kind: d.kind, name, old: d.old, text: $("#ktext").value})) { closeModal(); VIEWS.knowledge.refresh(); }
 }
 
-// ---------- menus
+// ---------- menus and dialogs. Keyboard: one takes the focus as it opens and hands it back to where it was as it closes.
+// A dialog takes it itself (tabindex -1 in the page), not one of its buttons: an Enter already on its way answers nothing
+function openBox(box, to = box) {  // to: what gets the focus; null leaves it where it is
+  if (!box.classList.contains("open")) box._from = document.activeElement;
+  box.classList.add("open"); to?.focus({preventScroll: true});
+}
+function closeBox(box) {
+  const from = box._from, held = box.contains(document.activeElement) || document.activeElement === document.body;
+  box.classList.remove("open"); box._from = null;
+  if (held && from?.isConnected) from.focus();  // not when Ben has already clicked somewhere else
+}
 function openMenu(anchor, html, dir) {
   const m = $("#menu"), r = anchor.getBoundingClientRect();
-  m.innerHTML = html; m.classList.add("open");
+  // the model list behind "Where it runs" can take a moment: a menu that opens after Ben went back to typing leaves him there
+  m.innerHTML = html; openBox(m, anchor.contains(document.activeElement) ? m.querySelector("button") || m : null);
   const w = m.offsetWidth, h = m.offsetHeight;
   m.style.left = Math.max(8, Math.min(r.left, innerWidth - w - 8)) + "px";
   m.style.top = (dir === "up" ? Math.max(8, r.top - h - 6) : Math.min(r.bottom + 6, innerHeight - h - 8)) + "px";
 }
-const closeMenu = () => $("#menu").classList.remove("open");
+const closeMenu = () => closeBox($("#menu"));
 
 // ---------- the research agent's requests: one at a time, Allow once or Refuse; no answer in 5 minutes = refused
 let shownApproval = "";
 function renderApproval() {
   const ap = S?.approvals?.[0], box = $("#approve");
-  if (!ap) { box.classList.remove("open"); shownApproval = ""; return; }
+  if (!ap) { closeBox(box); shownApproval = ""; return; }
   const left = Math.max(0, 300 - Math.round((Date.now() - Date.parse(ap.at.replace(" ", "T"))) / 1000));
   if (ap.id !== shownApproval) {
     shownApproval = ap.id;
@@ -818,7 +977,7 @@ function renderApproval() {
       <p class="small muted">The browser is a fresh, empty profile, signed in nowhere. Say no to anything that sends personal data, signs in, buys or posts.</p>
       <details><summary>Exact request</summary><pre class="box">${esc(ap.tool)}\n${esc(JSON.stringify(ap.input, null, 2))}</pre></details>`;
     $("#af").innerHTML = `<span class="small faint grow" id="acount"></span>${btn("Refuse", {js: "approve", id: ap.id, allow: "no"}, "btn danger")}${btn("Allow once", {js: "approve", id: ap.id, allow: "yes"}, "btn go")}`;
-    box.classList.add("open");
+    openBox(box);  // the dialog itself, never one of its two buttons: an Enter Ben was typing elsewhere must not answer for him
   }
   $("#acount").textContent = `Refused automatically in ${Math.floor(left / 60)}:${String(left % 60).padStart(2, "0")}`;
 }
@@ -837,7 +996,7 @@ async function pollLog() {
   if (!r.command.running && !r.text) {
     logActive = false;
     if (r.command.title) toast(`${r.command.title}: ${r.command.exit === 0 ? "done" : "exit " + r.command.exit}`, r.command.exit !== 0);
-    if (["tasks", "system", "video", "analytics", "sites"].includes(page)) VIEWS[page].render();
+    if (["tasks", "system", "video", "analytics", "sites", "leads"].includes(page)) VIEWS[page].render();
     if (thread && !page) { rendered = {}; loadThread(); }  // a merge or roll back changes what a task's card offers
   }
 }
@@ -850,9 +1009,14 @@ async function toggleMic(d, el) {
   if (rec === "starting") return;
   if (rec) { rec.stop(); return; }
   rec = "starting";
-  let stream;
-  try { stream = await navigator.mediaDevices.getUserMedia({audio: true}); }
-  catch { rec = null; return toast("The microphone is blocked. Allow it for HyperDesk (the icon at the left of the title bar), then try again.", true); }
+  // the mic picked on System › Voice input, else (or when it is unplugged) the Windows default
+  const id = micId();
+  let stream = null;
+  for (const audio of id ? [{deviceId: {exact: id}}, true] : [true]) {
+    try { stream = await navigator.mediaDevices.getUserMedia({audio}); break; } catch (e) { if (e.name === "NotAllowedError") break; }
+  }
+  if (!stream) { rec = null; return toast("The microphone is blocked. Allow it for HyperDesk (the icon at the left of the title bar), then try again.", true); }
+  if (id && stream.getAudioTracks?.()[0]?.getSettings?.().deviceId !== id) toast("The microphone picked in System isn't connected, so this uses the Windows default.", true);
   api("action", {do: "voice.warm"}).catch(() => {});
   const chunks = [], recorder = new MediaRecorder(stream);
   rec = recorder; el.classList.add("rec");
@@ -863,7 +1027,8 @@ async function toggleMic(d, el) {
       const r = await api("transcribe", {audio: await toBase64(new Blob(chunks, {type: recorder.mimeType}))});
       const box = $(d.target);
       if (!r.text) toast("Heard nothing. Try again a little closer to the mic.", true);
-      else if (box) { box.value = (box.value.trim() ? box.value.trimEnd() + " " : "") + r.text; box.focus(); box.dispatchEvent(new Event("input")); }
+      // bubbles: Pricing hears its boxes on document (the composer listens on itself), so dictation there is kept with the job
+      else if (box) { box.value = (box.value.trim() ? box.value.trimEnd() + " " : "") + r.text; box.focus(); box.dispatchEvent(new Event("input", {bubbles: true})); }
       else toast(`You said: ${r.text}`);
     } catch (e) { toast(e.message, true); }
     el.classList.remove("busy");
@@ -871,21 +1036,85 @@ async function toggleMic(d, el) {
   recorder.start();
 }
 function stopMic() { if (rec && rec !== "starting") rec.stop(); }
+const micId = () => { try { return localStorage.getItem("micid") || ""; } catch { return ""; } };
+// System › Voice input: fill the picker; redrawn when a mic is plugged in or out while the page is open
+async function micList() {
+  const el = $("#vmic");
+  if (!el || !navigator.mediaDevices?.enumerateDevices) return;
+  // "default" and "communications" are Windows' own aliases for a real mic below; the first option already means default
+  const mics = (await navigator.mediaDevices.enumerateDevices()).filter(d => d.kind === "audioinput" && !["default", "communications"].includes(d.deviceId));
+  const saved = micId();
+  el.innerHTML = '<option value="">Windows default microphone</option>' + mics.map((d, i) => `<option value="${esc(d.deviceId)}">${esc(d.label || "Microphone " + (i + 1))}</option>`).join("")
+    + (saved && !mics.some(d => d.deviceId === saved) ? `<option value="${esc(saved)}">Picked microphone (not connected)</option>` : "");
+  el.value = saved;
+  el.onchange = () => { try { localStorage.setItem("micid", el.value); } catch {} toast(el.value ? `Voice input uses ${el.selectedOptions[0].text}.` : "Voice input uses the Windows default microphone."); };
+  if (mics.length && !mics[0].label) $("#vmicnote").textContent = "Names show once HyperDesk may use the microphone: press any mic button once.";
+}
+navigator.mediaDevices?.addEventListener?.("devicechange", () => micList().catch(() => {}));
 
+// "new since your last look": each page keeps the time of your last visit; rows newer than that get the purple New tag
+const SEEN = {};
+function seenOpen(name) {
+  let last = 0;
+  try { last = +localStorage.getItem("seen:" + name) || 0; localStorage.setItem("seen:" + name, Date.now()); } catch {}
+  SEEN[name] = last || Date.now();  // the first visit ever marks nothing
+}
+const isNew = (name, when) => (Date.parse(String(when || "").replace(" ", "T")) || 0) > (SEEN[name] || Infinity);
+const newTag = (name, when) => isNew(name, when) ? ' <span class="tag new">new</span>' : "";
 // ---------- pages behind the sidebar menu
 async function openPage(name) {
   if (window.studioCanLeave && !window.studioCanLeave()) return;
   stopMic(); closeMenu();
   page = name; clearTimeout(threadTimer); threadTimer = null;
+  seenOpen(name);
   $("#dock").hidden = true; dockComposer();
   $("#title").textContent = TOOLS[name];
   renderTools(); loadThreads();
   $("#scroll").scrollTop = 0;
-  show(head("&nbsp;", esc(TOOLS[name]), "Loading…"));  // a page that loads before it draws must not sit under the last page's content
+  // a page that loads before it draws must not sit under the last page's content. #pwait is there only until the page draws
+  show(head("&nbsp;", esc(TOOLS[name]), "&nbsp;") + '<p class="muted" id="pwait">Loading…</p>');
   await VIEWS[name].render();
 }
-const show = html => { $("#view").innerHTML = `<div class="page">${html}</div>`; };
+// a page's console (#clog) is drawn at its last lines: after a command that failed, they are the ones that say why
+const show = html => { $("#view").innerHTML = `<div class="page">${html}</div>`; const log = $("#clog"); if (log) log.scrollTop = log.scrollHeight; };
+// a first load that failed says why in the page, with a way to try again: a toast alone is gone in 8 s. `wait` is the
+// page's own "Loading…" line, there only until the page is drawn, so a failed re-read of a drawn page changes nothing in
+// it and still only toasts. Used as api(...).catch(noLoad("video")): the caller gets null, as before
+const noLoad = (name, wait = "#pwait", again = {page: name}) => e => {
+  const box = page === name && $(wait);
+  if (box) box.outerHTML = `<div class="empty" style="grid-column:1/-1"><b>${esc(TOOLS[name])} could not load</b>${esc(e.message)}<p style="margin:12px 0 0">${btn("Try again", again)}</p></div>`;
+  else toast(e.message, true);
+  return null;
+};
+// a console stays open after its own command failed (exit is null while it runs and 0 when it worked)
+const cmdFailed = (c, mine) => c.exit && c.title.startsWith(mine);
 // every page opens the same way: where it sits, its name, what it is for, its buttons on the right
+// Websites page, top half: totals across every site, then one card per site (numbers from site-monitor's summary.json)
+function siteQuick(q, pick) {
+  if (!q.length) return "";
+  const n = v => v == null ? "—" : Math.round(v).toLocaleString(), sum = k => q.some(s => s[k] != null) ? q.reduce((t, s) => t + (s[k] || 0), 0) : null;
+  const chg = (a, b) => a == null || !b ? "" : a === b ? '<span class="muted">same as before</span>' : `<span style="color:${a >= b ? "var(--ok)" : "var(--bad)"}">${a >= b ? "▲" : "▼"} ${Math.round(Math.abs(a - b) / b * 100)}%</span>`;
+  const box = (label, v, sub) => `<div style="border:1px solid var(--line);border-radius:3px;padding:10px 12px;background:var(--raise)"><div class="label" style="padding:0">${label}</div><div style="font:600 24px/1.3 var(--mono);color:var(--accent)">${v}</div><div class="small muted">${sub}</div></div>`;
+  const spark = p => { if (p.length < 2) return ""; const hi = Math.max(...p, 1);
+    return `<svg viewBox="0 0 100 24" preserveAspectRatio="none" style="width:100%;height:28px;display:block;margin:6px 0" aria-hidden="true"><polyline fill="none" stroke="var(--accent)" stroke-width="1.5" vector-effect="non-scaling-stroke" points="${p.map((v, i) => `${(i / (p.length - 1) * 100).toFixed(1)},${(22 - v / hi * 20).toFixed(1)}`).join(" ")}"/></svg>`; };
+  const need = q.filter(s => s.alerts.some(a => a.level !== "warning") || s.pages_up < s.pages);
+  const taps = sum("calls_28") == null ? null : (sum("calls_28") || 0) + (sum("texts_28") || 0);
+  const tone = l => l === "warning" ? "var(--warn)" : "var(--bad)";
+  const card = s => {
+    const top = s.pages_up < s.pages ? {level: "critical", text: `${s.pages - s.pages_up} of ${s.pages} pages down`} : s.alerts[0];
+    const contact = s.calls_28 != null ? `${n(s.calls_28)} calls · ${n(s.texts_28)} texts tapped` : s.leads_28 != null ? `${n(s.leads_28)} form requests` : "No call or form counting";
+    return `<button class="item" data-js="smpick" data-site="${esc(s.id)}" style="display:block;text-align:left;width:100%;border:1px solid ${s.id === pick ? "var(--accent)" : "var(--line)"};border-radius:3px;padding:12px 14px;background:var(--raise);cursor:pointer" ${s.id === pick ? 'aria-current="true"' : ""} title="Show ${esc(s.name)} below">
+      <div style="display:flex;justify-content:space-between;gap:8px;align-items:baseline"><b>${esc(s.name)}</b><span class="small muted">${esc(s.host)}</span></div>
+      <div style="display:flex;gap:10px;align-items:baseline;margin-top:6px"><span style="font:600 28px/1.1 var(--mono);color:var(--accent)">${n(s.visits_7)}</span><span class="small muted">visits, 7 days</span><span class="small">${chg(s.visits_7, s.visits_prev_7)}</span></div>
+      ${spark(s.spark || [])}
+      <div class="small" style="line-height:1.7">${n(s.clicks_28)} Google clicks, 28 days ${chg(s.clicks_28, s.clicks_prev_28)}<br>${contact}${s.ads ? `<br>Google Ads: $${s.ads.cost_7 == null ? "—" : s.ads.cost_7.toFixed(2)} · ${n(s.ads.clicks_7)} clicks · ${n(s.ads.conversions_7)} conversions, 7 days · ${n(s.ads.calls_30)} real calls, 30 days` : ""}<br>${s.pages_up} of ${s.pages} pages up · speed on phones ${s.speed_mobile == null ? "—" : s.speed_mobile + "/100"}</div>
+      <div class="small" style="margin-top:6px;color:${top ? tone(top.level) : "var(--ok)"}">${top ? esc(top.text) + (s.alerts.length > 1 ? ` (+${s.alerts.length - 1} more)` : "") : "✓ All good"}</div>
+      <div class="small faint" style="margin-top:4px">Visits from ${esc(s.visits_from || "—")}${s.visits_through ? ` · through ${esc(s.visits_through)}` : ""}</div></button>`; };
+  return `<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(165px,1fr));gap:8px;margin:12px 0">
+      ${box("Visits, 7 days", n(sum("visits_7")), `all ${q.length} sites`)}${box("Google clicks, 28 days", n(sum("clicks_28")), `${n(sum("impressions_28"))} times shown in Google`)}
+      ${box("Calls & texts tapped, 28 days", n(taps), "sites that count taps")}${box("Need you", need.length, need.length ? need.map(s => esc(s.name)).join(", ") : "every site is up")}</div>
+    <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(270px,1fr));gap:10px;margin-bottom:8px;align-items:start">${q.map(card).join("")}</div>`;
+}
 const head = (where, title, sub, acts = "") => `<div class="pagehead"><div><div class="eyebrow">${where}</div><h1>${title}</h1><p>${sub}</p></div>${acts ? `<div class="bar" style="margin:0">${acts}</div>` : ""}</div>`;
 const cache = {projects: [], models: [], tasks: null, repos: []};
 async function loadProjects(refresh) { cache.projects = await api("projects" + (refresh ? "?refresh=1" : "")); return cache.projects; }
@@ -897,7 +1126,7 @@ const VIEWS = {
   knowledge: {
     async render() {
       show(`${head("Workspace / Memory", "Knowledge", "What every model starts with, so nothing has to be learned again. Your context goes into every answer. A skill or handoff goes in when a request shares its words, and Claude sessions opened from HyperDesk get the list and read what fits. From any conversation: type <b>remember: …</b> to add a line, or press <b>Wrap up</b> to keep a handoff.", btn("Open folder", {do: "folder.open", name: "knowledge"}, "btn quiet"))}
-        <h2>Your context</h2><textarea id="kctx" rows="9" style="width:100%" placeholder="Who you are, your business, your PC, how you like answers. One fact per line."></textarea>
+        <h2>Your context</h2><textarea id="kctx" aria-label="Your context" rows="9" style="width:100%" placeholder="Who you are, your business, your PC, how you like answers. One fact per line."></textarea>
         <div class="bar" style="margin-top:8px"><span class="small faint" id="ktidy"></span><span class="grow"></span>${btn("Tidy", {js: "ktidy"}, "btn quiet")}${btn("Save", {js: "ksave"}, "btn go")}</div>
         <h2>Skills<span class="grow"></span>${btn("New skill", {js: "knote", kind: "skills"}, "btn quiet")}</h2>
         <p class="small faint" style="margin-top:-4px">How you want a kind of job done. Its name and first line say what it is for: that is what gets matched.</p><div class="list" id="kskills"></div>
@@ -924,7 +1153,7 @@ const VIEWS = {
     async render() {
       show(`${head("Workspace / Folders", "Projects", "Every folder Claude Code, Codex, Qwen Code or Agent OS has worked in, and the git repos in the workspace.")}
         <div class="bar"><div class="seg">${["current", "past", "all"].map(f => `<button data-js="pfilter" data-f="${f}" class="${this.filter === f ? "on" : ""}">${f[0].toUpperCase() + f.slice(1)}</button>`).join("")}</div>
-        <input id="pq" placeholder="Filter" value="${esc(this.q)}" style="width:220px"><span class="grow"></span>${btn("Refresh", {js: "prefresh"}, "btn quiet")}</div>
+        <input id="pq" aria-label="Filter projects" placeholder="Filter" value="${esc(this.q)}" style="width:220px"><span class="grow"></span>${btn("Refresh", {js: "prefresh"}, "btn quiet")}</div>
         <div class="list" id="plist"><p class="muted">Reading…</p></div>`);
       $("#pq").addEventListener("input", e => { this.q = e.target.value; this.list(); });
       await loadProjects().catch(e => toast(e.message, true));
@@ -947,13 +1176,21 @@ const VIEWS = {
     async render() {
       show(`${head("Workspace / Changes", "Tasks", "App changes and research. A change ready to apply has passed its tests in a separate copy. Review the result, then apply it with one click.", btn("Refresh", {js: "trefresh"}, "btn quiet") + btn("New task", {js: "task"}, "btn go"))}<div id="tlist"><p class="muted">Reading…</p></div>`);
       await loadTasks().catch(e => toast(e.message, true));
+      this.draw();
+    },
+    async live() {  // every status poll while a change is in flight: its bar moves without a click on Refresh
+      if (!(cache.tasks || []).some(t => !t.stale && t.repo !== "web" && t.state !== "AWAITING_APPROVAL" && taskBar(t.state))) return;
+      await loadTasks().catch(() => {});
+      if (page === "tasks") this.draw();
+    },
+    draw() {
       if (!$("#tlist")) return;
       const tone = s => ({AWAITING_APPROVAL: "ok", FAILED: "bad", COMPLETED: "", ROLLED_BACK: ""}[s] ?? "warn");
       const name = s => ({AWAITING_APPROVAL: "ready to apply", COMPLETED: "done", ROLLED_BACK: "discarded"}[s] || s.toLowerCase().replace(/_/g, " "));
-      $("#tlist").innerHTML = (cache.tasks || []).length ? `<table><tr><th>When</th><th>State</th><th>Agent</th><th>Tests</th><th>Repo</th><th>Task</th><th></th></tr>${cache.tasks.map(t => `<tr class="click" data-js="inspect" data-id="${esc(t.id)}">
-        <td class="small faint">${esc(t.created.slice(5, 16))}</td><td>${t.stale ? `<span class="tag bad" title="${esc(name(t.state))} for far longer than any run takes: nothing is working on it">stalled</span>` : `<span class="tag ${tone(t.state)}">${esc(name(t.state))}</span>`}</td><td class="small">${esc(t.agent || "")}</td>
+      $("#tlist").innerHTML = (cache.tasks || []).length ? `<table><tr><th>When</th><th>State</th><th>Agent</th><th>Tests</th><th>Repo</th><th>Task</th><th></th></tr>${cache.tasks.map(t => `<tr class="click${isNew("tasks", t.created) ? " isnew" : ""}" data-js="inspect" data-id="${esc(t.id)}" tabindex="0">
+        <td class="small faint" style="white-space:nowrap">${esc(t.created.slice(5, 16))}${newTag("tasks", t.created)}</td><td>${t.stale ? `<span class="tag bad" title="${esc(name(t.state))} for far longer than any run takes: nothing is working on it">stalled</span>` : `<span class="tag ${tone(t.state)}">${esc(name(t.state))}</span>`}</td><td class="small">${esc(t.agent || "")}</td>
         <td class="small">${t.tests_before ?? ""}${t.tests_after != null ? " → " + t.tests_after : ""}</td><td class="small">${esc((t.repo || "").split("\\").pop())}</td>
-        <td class="clip" title="${esc(t.task)}">${esc(t.task)}</td>
+        <td class="clip" title="${esc(t.task)}">${esc(t.task)}${!t.stale && t.repo !== "web" && t.state !== "AWAITING_APPROVAL" ? taskBar(t.state) : ""}</td>
         <td style="text-align:right;white-space:nowrap">${t.state === "AWAITING_APPROVAL" ? btn("Apply update", {do: "merge", id: t.id, confirm: `Apply this tested change to ${t.repo}? If this changes HyperDesk, close and reopen the app afterward.`}, "btn go") + " " : ""}${t.undoable ? btn("Undo update", {do: "undo", id: t.id, confirm: `Put back the version from before this change? A new version is saved; nothing is deleted.`}, "btn quiet") : ""}${["AWAITING_APPROVAL", "FAILED"].includes(t.state) && t.repo !== "web" || t.stale ? btn("Discard proposal", {do: "rollback", id: t.id, confirm: `Discard this proposed change? Your current files stay as they are.`}, "btn quiet") : ""}</td></tr>`).join("")}</table>`
         : '<p class="muted">No tasks yet. Put a git repo in the workspace folder, then ask for a change in it.</p>';
     },
@@ -973,13 +1210,13 @@ const VIEWS = {
             <label for="icount">Count, seed</label><div class="bar" style="margin:0"><input id="icount" type="number" min="1" max="4" value="${f.count}" style="width:80px"><input id="iseed" placeholder="random" value="${esc(f.seed)}" style="width:160px" aria-label="Seed"></div>
             <span></span><div class="bar" style="margin:0"><label class="small muted"><input type="checkbox" id="ifree" ${f.free ? "checked" : ""}> unload chat models first</label><span class="grow"></span><button class="btn go" id="igo" data-js="generate" ${imageJob.running ? "disabled" : ""}>Generate</button></div>
           </div><div id="ijob">${imageJob.html}</div></details>
-        <div class="thumbs" id="igal" style="margin-top:12px"><p class="muted">Reading…</p></div>`);
+        <div class="thumbs" id="igal" style="margin-top:12px"><p class="muted" id="iwait">Reading…</p></div>`);
       $("#idet").addEventListener("toggle", e => f.open = e.target.open);
       $("#iprompt").addEventListener("input", e => { f.prompt = e.target.value; });  // kept when Ben leaves the page
       this.gallery();
     },
     async gallery() {
-      const r = await api("images").catch(e => (toast(e.message, true), null));
+      const r = await api("images").catch(noLoad("images", "#iwait", {js: "irefresh"}));  // only the gallery again: the form keeps what is typed
       if (!r || !$("#igal")) return;
       this.items = r.images;
       $("#igal").innerHTML = r.images.map(g => `<button data-js="iview" data-name="${esc(g.name)}" title="${esc(g.prompt || g.name)}"><img loading="lazy" alt="${esc(g.prompt || g.name)}" src="/api/image/file?name=${encodeURIComponent(g.name)}&t=${T}"></button>`).join("") || '<p class="muted">No images yet.</p>';
@@ -987,9 +1224,9 @@ const VIEWS = {
   },
 
   video: {
-    form: {path: "", cut: "clean", for: "both", frame: "fit", directions: "", seconds: 59, fresh: false},
+    form: {path: "", cut: "clean", for: "both", frame: "fit", directions: "", seconds: 59, fresh: false, claude: false},
     async render() {
-      const f = this.form, r = await api("video").catch(e => (toast(e.message, true), null));
+      const f = this.form, r = await api("video").catch(noLoad("video"));
       if (!r || page !== "video") return;
       const q = r.quick;  // Quick edit (the lite build): no AI, typed commands, one landscape export unless picked
       if (q && this.quick === undefined) f.for = "youtube";
@@ -1011,24 +1248,34 @@ const VIEWS = {
           <div class="workflow-step"><b>03</b> Set your exports</div>
           <div class="field"><label>Export for</label>${seg("for", [["both", "Both formats"], ["youtube", "YouTube · 16:9"], ["social", "Reels / TikTok · 9:16"]])}</div>
           <div class="field" id="vvertical" ${f.for === "youtube" ? "hidden" : ""}><label>Vertical framing</label>${seg("frame", [["fit", "Fit entire frame"], ["crop", "Crop to fill"]])}<p class="help">Fit adds a blurred background, useful for screen recordings. Crop fills the phone screen.</p></div>
-          <div class="field" id="vlength" ${f.cut !== "highlights" || f.for === "youtube" ? "hidden" : ""}><label for="vsec">Maximum vertical highlight length</label><input id="vsec" type="number" min="10" max="180" value="${f.seconds}"> <span class="small muted">seconds · 10–180</span></div>
+          <div class="field" id="vlength" ${f.cut !== "highlights" || f.for === "youtube" ? "hidden" : ""}><label for="vsec">Longest clip (Shorts, TikTok, Reels)</label><input id="vsec" type="number" min="10" max="180" value="${f.seconds}"> <span class="small muted">seconds · 10–180</span></div>
+          ${q || hides("claudeapi") ? "" : `<label class="small" id="vclaudebox" ${f.cut !== "highlights" || f.for === "youtube" ? "hidden" : ""}><input type="checkbox" id="vclaude" ${f.claude ? "checked" : ""}> Claude picks and judges the moments <span class="faint">· Paid API, about 10–20¢ · sends the transcript and the notes on what is on screen, as text; never the video or its frames</span></label>`}
           <div class="bar" style="margin:24px 0 0"><label class="small muted"><input type="checkbox" id="vfresh" ${f.fresh ? "checked" : ""}> ${q ? "Find the pauses again" : "Re-analyze instead of using saved analysis"}</label><span class="grow"></span><button id="vsubmit" class="btn go" data-js="vgo" ${r.command.running || !r.ready || !f.path ? "disabled" : ""}>Create edit</button></div>
           <p class="help" id="vbusy">${r.command.running ? `A command is running: ${esc(r.command.title)}. You can edit when it finishes.` : "Exports are saved in a project folder. Your original recording stays intact."}</p>
         </section>${q ? `<aside class="surface"><div class="eyebrow">Typed edits</div><h3>One per line</h3><pre class="box" style="white-space:pre-wrap;font-size:12px">${esc(r.forms)}</pre>
           <details class="disclosure"><summary>What happens during an edit?</summary><p class="small">Quick edit finds the frozen, silent pauses and cuts them, keeping a short pad at each end, then applies your typed edits. It encodes on an NVIDIA graphics card when it can, otherwise on the CPU (slower). No AI and no internet.</p></details>
         </aside>` : `<aside class="surface"><div class="eyebrow">Your workflow</div><h3>Edit here. Measure there.</h3><p>Once your video is published, check which videos earn views, likes and shares.</p><button class="btn" data-page="analytics" data-tab="videos">Video analytics →</button>
-          <details class="disclosure"><summary>What happens during an edit?</summary><p class="small">Clean up cuts still, silent sections and adds short transitions. AI highlights reviews scenes and selects moments. AI analysis needs free GPU memory and pauses while a game runs.</p></details>
+          <details class="disclosure"><summary>What happens during an edit?</summary><p class="small">Clean up cuts still, silent sections and adds short transitions. AI highlights (vertical) listens with Whisper (each mic on its own OBS track separately), marks yells, laughs and game action, and the local model proposes moments with a setup and a payoff (funny, fail, clutch, tension…). The vision model watches each one, and a critic keeps only what a stranger would feel, so some recordings give one clip or none. Each kept moment becomes its own 9:16 clip, cut on whole sentences, with word-by-word captions and black bars removed, in the project's clips folder. Footage with little talk gets the visual review instead. Every export is set to −14 LUFS (YouTube and TikTok loudness) and checked for playback before it is called done. AI needs free GPU memory and pauses while a game runs.</p></details>
           <details class="disclosure"><summary>Using the exports in Resolve</summary><p class="small">Clean up creates MP4s ready to post or add to a Resolve timeline. For highlights, import the ai_clips media, then timeline_youtube.fcpxml using File → Import → Timeline.</p></details>
         </aside>`}</div>
-        <details class="disclosure" ${r.command.running ? "open" : ""}><summary>Editing progress & console</summary><pre class="box" id="clog">${esc(logText) || "Start an edit to see progress here."}</pre></details>
+        ${r.card ? `<details class="disclosure" ${r.command.title?.startsWith("card ") ? "open" : ""}><summary>Sort a drone card</summary>
+          <p class="small">A DJI card, or a folder copied off one, into the Drone folder by date: D-Log M, Normal, Hyperlapse, Photos, and clips cut off mid-recording apart. Plan shows what would go where and changes nothing. Sort copies from a card and checks every copy; nothing is deleted or written over.</p>
+          <div class="bar"><input id="vcardpath" class="grow" aria-label="Card folder" placeholder="E:\\DCIM" value="${esc(this.card || "")}" autocomplete="off">${btn("Plan", {js: "vcard", v: "card.plan"}, "btn quiet")}${btn("Sort it", {js: "vcard", v: "card.sort"})}</div></details>` : ""}
+        ${S?.share ? "" : `<details class="disclosure" ${r.command.title === "audio download" ? "open" : ""}><summary>Download a song's or post's audio</summary>
+          <p class="small">Paste a link from YouTube Music, YouTube, SoundCloud, Bandcamp, Mixcloud, Instagram, Facebook, TikTok or most other sites. The audio is saved as a WAV file into workspace\\audio. Spotify, Apple Music, TIDAL, Amazon Music and Deezer are copy-protected and can't be downloaded.</p>
+          <div class="bar"><input id="vaudiourl" class="grow" aria-label="Song or post link" placeholder="https://music.youtube.com/watch?v=…" autocomplete="off">${btn("Download audio", {js: "vaudio"})}${btn("Open folder", {do: "project.open", path: r.audio, tool: "explorer"}, "btn quiet")}</div></details>`}
+        <details class="disclosure" ${r.command.running || cmdFailed(r.command, "video") || cmdFailed(r.command, "card") ? "open" : ""}><summary>Editing progress & console</summary><pre class="box" id="clog">${esc(logText) || "Start an edit to see progress here."}</pre></details>
         <div class="sectionhead"><h2>Your edits</h2>${btn("Open exports folder", {do: "folder.open", name: "videos"}, "btn quiet")}</div>
         <div>${r.projects.map(p => { const s = p.summary, c = p.clean; const before = c.before || s.original_duration, after = c.after ?? s.output_duration;
           const saved = before > 0 && Number.isFinite(after) ? Math.max(0, (1 - after / before) * 100) : null;
           return `<article class="projectcard"><div class="bar"><h3 class="grow">${esc(p.name)}</h3>${p.youtube ? '<span class="tag">YouTube</span>' : ""}${p.vertical ? '<span class="tag">Vertical</span>' : ""}${btn("Open files", {do: "project.open", path: p.path, tool: "explorer"}, "btn quiet")}</div>
-          <div class="small muted">${before ? `${mins(before)} original → ${mins(after || 0)} edited${saved !== null ? ` · ${saved.toFixed(0)}% trimmed` : ""} · ` : ""}${c.before ? `${esc(c.cuts)} cuts · ` : ""}${ago(p.when)}</div></article>`; }).join("") || '<div class="empty"><b>Your first edit starts here.</b>Choose a recording above. Finished exports will appear here.</div>'}</div>`);
+          <div class="small muted">${before ? `${mins(before)} original → ${mins(after || 0)} edited${saved !== null ? ` · ${saved.toFixed(0)}% trimmed` : ""} · ` : ""}${c.before ? `${esc(c.cuts)} cuts · ` : ""}${ago(p.when)}</div>
+          ${(p.clips || []).length ? `<p class="small muted" style="margin:10px 0 4px">AI clips · Keep or Drop each one: the AI learns your humor from your marks.</p><div class="list">${p.clips.map(k => { const o = {run: k.run, file: k.file};
+            return `<div class="item"><span class="grow">${esc(k.title)} <span class="small muted">${esc(k.emotion)} · ${k.seconds} s</span>${k.rated ? ` <span class="tag ${k.rated === "keep" ? "ok" : "bad"}">${k.rated === "keep" ? "Kept" : "Dropped"}</span>` : ""}</span>${btn("Play", {do: "clip.play", ...o}, "btn quiet")}${btn("Keep", {js: "cliprate", verdict: "keep", ...o}, "btn quiet")}${btn("Drop", {js: "cliprate", verdict: "drop", ...o}, "btn quiet")}${hides("claudeapi") ? "" : btn(k.post ? "Rewrite post" : "Write post", {js: "claudepost", ...o}, "btn quiet")}</div>${k.post ? `<div class="item small"><span class="grow"><b>${esc(k.post.title)}</b> · ${esc(k.post.caption)} <span class="faint">${esc((k.post.hashtags || []).map(t => "#" + t).join(" "))}</span></span>${btn("Copy", {js: "copytext", text: [k.post.title, k.post.caption, (k.post.hashtags || []).map(t => "#" + t).join(" ")].join("\n")}, "btn quiet")}</div>` : ""}`; }).join("")}</div>` : ""}</article>`; }).join("") || '<div class="empty"><b>Your first edit starts here.</b>Choose a recording above. Finished exports will appear here.</div>'}</div>`);
       $("#vdir").addEventListener("input", e => { f.directions = e.target.value; });
       $("#vsec").addEventListener("input", e => { f.seconds = e.target.value; });
       $("#vfresh").addEventListener("change", e => { f.fresh = e.target.checked; });
+      $("#vclaude")?.addEventListener("change", e => { f.claude = e.target.checked; });
       this.ready = r.ready; this.busy = r.command.running;
       this.fields();
     },
@@ -1038,6 +1285,7 @@ const VIEWS = {
       $("#vdir").disabled = f.cut !== "clean";
       $("#vvertical").hidden = f.for === "youtube";
       $("#vlength").hidden = f.cut !== "highlights" || f.for === "youtube";
+      if ($("#vclaudebox")) $("#vclaudebox").hidden = f.cut !== "highlights" || f.for === "youtube";  // the vertical clips' moments
       $("#vsubmit").disabled = !f.path || !this.ready || this.busy;
     },
   },
@@ -1046,7 +1294,7 @@ const VIEWS = {
     days: 28, platform: "all", query: "", sort: "views", tab: (() => { try { return localStorage.getItem("atab") || "overview"; } catch { return "overview"; } })(),
     async render() {
       if (S?.share) return this.lite();  // before any sync, Task Scheduler or database call: a shared PC has none
-      const r = await api("analytics?page=1").catch(e => (toast(e.message, true), null));
+      const r = await api("analytics?page=1").catch(noLoad("analytics"));
       if (!r || page !== "analytics") return;
       const t = r.task, on = t.exists && t.enabled;
       const runs = r.runs.map(x => `<span class="tag ${x.ok ? (x.message.includes("WARN") ? "warn" : "ok") : "bad"}" title="${esc(x.message)}">${esc(x.source)}</span>`).join(" ");
@@ -1061,21 +1309,27 @@ const VIEWS = {
         <div class="list"><div class="item"><button class="switch ${on ? "on" : ""}" role="switch" aria-checked="${on}" aria-label="Automatic sync" data-js="atoggle" data-on="${on ? 0 : 1}" ${t.exists ? "" : "disabled"}></button>
           <div class="grow"><div class="t">Automatic sync ${on ? "on" : "off"}</div><div class="s">${!t.exists ? "The Task Scheduler entry is missing: see STATUS.md in the project folder" : on ? "Every hour 7:00–23:00 (full sync from 10:00), or at the next wake if the PC was asleep" : "Paused: Task Scheduler skips it until you turn it back on"}</div></div></div></div>
         <p class="small">${r.synced ? `Sources in the last sync ${runs}` : '<span class="muted">No sync has run yet.</span>'}</p>
-        <details class="disclosure" ${r.command.running ? "open" : ""}><summary>Sync console</summary><pre class="box" id="clog">${esc(logText) || "No command has run yet."}</pre></details></div>
+        <details class="disclosure" ${r.command.running || cmdFailed(r.command, "analytics") ? "open" : ""}><summary>Sync console</summary><pre class="box" id="clog">${esc(logText) || "No command has run yet."}</pre></details></div>
         ${r.html ? `<iframe id="adash" name="${esc(this.tab)}" sandbox="allow-scripts allow-popups allow-popups-to-escape-sandbox" title="SilvaDes dashboard" style="width:100%;height:${this.fh || 600}px;border:0;display:block"></iframe>` : '<div class="empty" id="anodash"><b>No dashboard yet</b>Press Sync now to build it.</div>'}</div>`);
       const f = $("#adash");
       // sandboxed, no same-origin, and T is no longer in this page's address (its base URL): the dashboard's script never sees the
       // token. Its links open as ordinary windows (escape-sandbox), so YouTube and TikTok keep their cookies and sign-ins.
-      if (f) { f.addEventListener("load", () => this.tabTo(this.tab)); f.srcdoc = r.html; }
+      if (f) { f.addEventListener("load", () => { lookApply(); this.tabTo(this.tab); }); f.srcdoc = r.html; }
       $(".atabs").addEventListener("keydown", e => {  // arrow keys move along the tab bar
         const tabs = [...document.querySelectorAll('[data-js="atab"]')], i = tabs.indexOf(document.activeElement), d = {ArrowRight: 1, ArrowLeft: -1}[e.key];
         if (i < 0 || !d) return;
         e.preventDefault(); const next = tabs[(i + d + tabs.length) % tabs.length]; next.focus(); this.pick(next.dataset.tab);
       });
-      this.r = r;
+      this.r = r; this.asked = Date.now();
       this.tabTo(this.tab);
       this.live();
       this.loadVideos();
+    },
+    async recheck() {  // the task's times and the dashboard's date, without the dashboard: it is read again only once a sync rebuilt it
+      const r = await api("analytics").catch(() => null);
+      if (!r || !this.r || page !== "analytics") return;
+      if (r.dashboard !== this.r.dashboard) return this.render();
+      Object.assign(this.r, {task: r.task, synced: r.synced});  // the next live() draws the countdown from these
     },
     lite() {  // the lite build's Post trends: a CSV the user exported, read in this page and reported by post_trends.py
       show(`${head("Measure", "Post trends", "Export your posts as a CSV from TikTok Studio, YouTube Studio (unzip it and pick Table data.csv) or Meta Business Suite, then choose the file. It never leaves this PC, and no sign-in is needed.")}
@@ -1088,7 +1342,9 @@ const VIEWS = {
     async read(file) {
       if (!file) return;
       if (file.size > 5 * 1024 * 1024) return toast("That CSV is over 5 MB: export a shorter date range.", true);
-      const r = await api("trends", {csv: await file.text()}).catch(e => (toast(e.message, true), null));
+      const b = new Uint8Array(await file.arrayBuffer());  // Excel's "Unicode text" is UTF-16 with a byte order mark
+      const csv = new TextDecoder(b[0] === 0xFF && b[1] === 0xFE ? "utf-16le" : b[0] === 0xFE && b[1] === 0xFF ? "utf-16be" : "utf-8").decode(b);
+      const r = await api("trends", {csv}).catch(e => (toast(e.message, true), null));
       if (!r || page !== "analytics") return;
       Object.assign(this, {lhtml: r.html, lfile: file.name}); this.lite();
     },
@@ -1133,7 +1389,7 @@ const VIEWS = {
             <select id="asort" aria-label="Sort videos">${[["views", "Most viewed"], ["engagement_rate", "Highest engagement"], ["likes", "Most liked"], ["shares", "Most shared"], ["period_views", "Most growth"], ["created", "Newest published"]].map(([v, l]) => `<option value="${v}" ${this.sort === v ? "selected" : ""}>${l}</option>`).join("")}</select></div>
           <div id="avmetrics"></div>
           <div class="sectionhead"><h2>Channel activity</h2><div class="seg" aria-label="Reporting window">${[7, 28, 90].map(d => `<button data-js="awindow" data-days="${d}" aria-pressed="${d === this.days}" class="${d === this.days ? "on" : ""}">${d} days</button>`).join("")}</div></div>
-          <p class="small muted">${esc(r.start)} – ${esc(r.end)} · Window ends on the latest saved account data. Search filters videos above; channel activity follows the channel filter.</p>
+          <p class="small muted">${esc(r.start)} – ${esc(r.end)} · Each channel's window ends on its own latest saved day. Search filters videos above; channel activity follows the channel filter.</p>
           <div id="acharts" class="channel-grid"></div>
           <div class="sectionhead"><h2>Video breakdown</h2><p>Ranked by your selected sort · lifetime metrics</p></div><div id="avtable"></div>
           <details class="disclosure"><summary>How to read these numbers & missing data</summary>${r.coverage.map(x => `<p class="small muted">${esc(x)}</p>`).join("")}</details>`;
@@ -1172,9 +1428,9 @@ const VIEWS = {
       $("#acharts").innerHTML = r.platforms.filter(match).sort((a, b) => (b.views !== null) - (a.views !== null)).map(c => {
         const trend = c.trend || [], peak = Math.max(1, ...trend.map(t => t.views || 0));
         const chart = trend.length ? `<svg class="chart" role="img" aria-label="${esc(c.label)} daily views. ${trend.length} observed days. Missing days are gaps." viewBox="0 0 300 100"><line class="axis" x1="0" y1="78" x2="300" y2="78"/>${trend.map(t => {
-          const d = Math.round((Date.parse(t.date) - Date.parse(r.start)) / 86400000), width = 296 / days, h = Math.max(1, t.views / peak * 66);
+          const d = Math.round((Date.parse(t.date) - Date.parse(c.start ?? r.start)) / 86400000), width = 296 / days, h = Math.max(1, t.views / peak * 66);
           return `<rect x="${d * width + 2}" y="${78 - h}" width="${Math.max(1, width - 1)}" height="${h}"><title>${esc(t.date)}: ${n(t.views)} views</title></rect>`;
-        }).join("")}<text x="2" y="96">${esc(r.start.slice(5))}</text><text x="298" y="96" text-anchor="end">${esc(r.end.slice(5))}</text></svg>` : '<p class="note">Daily growth needs consecutive saved snapshots.</p>';
+        }).join("")}<text x="2" y="96">${esc((c.start ?? r.start).slice(5))}</text><text x="298" y="96" text-anchor="end">${esc((c.end ?? r.end).slice(5))}</text></svg>` : '<p class="note">Daily growth needs consecutive saved snapshots.</p>';
         const change = c.change_pct === null ? "Comparison unavailable" : `${c.change_pct >= 0 ? "+" : ""}${c.change_pct.toFixed(1)}% vs previous ${days} days`;
         return `<section class="surface"><div class="eyebrow">${esc(c.label)}</div><h3>${esc(c.account)}</h3><strong>${n(c.views)} <span class="small muted">observed views</span></strong><div class="help">${change}</div>${chart}
           <div class="small muted">${c.coverage_days} of ${days} days observed${c.latest_date ? ` · through ${esc(c.latest_date)}` : ""}</div>
@@ -1186,6 +1442,12 @@ const VIEWS = {
       const r = this.r;
       if (!r || page !== "analytics" || !$("#anext")) return;
       const t = r.task, now = Date.now(), span = ms => { const m = Math.max(0, Math.round(ms / 60000)); return m < 60 ? `${m} min` : m < 2880 ? `${Math.floor(m / 60)} h ${m % 60} min` : `${Math.round(m / 1440)} days`; };
+      // Task Scheduler runs the hourly sync outside HyperDesk and nothing tells this page, which used to read "Next sync
+      // is due" over the old dashboard until it was reopened. So every 2 minutes it asks; not while Ben types here (a new
+      // dashboard redraws the page) or while a command of his own runs (its end redraws the page anyway).
+      // ponytail: it asks whether a sync is due or not (one schtasks query each time); ask only once one is due if that
+      // ever shows as load
+      if (now - this.asked >= 120000 && !S?.command?.running && !["INPUT", "SELECT", "TEXTAREA"].includes(document.activeElement?.tagName)) { this.asked = now; this.recheck(); }
       const time = s => { const d = Date.parse(s || ""); return d > Date.UTC(2001, 0) ? d : null; };  // schtasks says 1999 for "never"
       const last = Math.max(...[time(t.last_iso || t.last), time(r.synced)].filter(Boolean), 0) || null;  // a Sync now counts too
       const next = time(t.next_iso || t.next);
@@ -1210,26 +1472,313 @@ const VIEWS = {
   sites: {
     site: (() => { try { return localStorage.getItem("smsite") || ""; } catch { return ""; } })(),
     skin(id) { try { return localStorage.getItem("smskin:" + id) || ""; } catch { return ""; } },
+    form: {days: "30", note: "", url: "", name: ""},  // typed on the page, drawn back each time: any console command ending redraws it
     async render() {
-      const r = await api("sites?page=1&site=" + encodeURIComponent(this.site)).catch(e => (toast(e.message, true), null));
+      const f = this.form, r = await api("sites?page=1&site=" + encodeURIComponent(this.site)).catch(noLoad("sites"));
       if (!r || page !== "sites") return;
       this.site = r.site;
       const t = r.task, on = t.exists && t.enabled, busy = r.command.running || !r.ready, here = r.sites.find(s => s.id === r.site);
       const runs = r.runs.map(x => `<span class="tag ${x.ok ? (x.message.startsWith("WARN") ? "warn" : "ok") : "bad"}" title="${esc(x.message)}">${esc(x.source)}</span>`).join(" ");
       const choose = r.sites.length > 1 ? `<select id="smsite" aria-label="Website">${r.sites.map(s => `<option value="${esc(s.id)}" ${s.id === r.site ? "selected" : ""}>${esc(s.name)}</option>`).join("")}</select>` : "";
-      show(`${head("Measure / Websites", "Website monitor", "The websites you look after, one dashboard each: uptime and speed, visits, Google search, form requests and anything that needs you.", `${btn("Open folder", {do: "folder.open", name: "sites"}, "btn quiet")}${r.dashboard ? btn("Open in browser", {do: "sites.open", site: r.site}, "btn quiet") : ""}<button class="btn quiet" data-do="sites.check" ${busy ? "disabled" : ""}>Check now</button><button class="btn go" data-do="sites.sync" ${busy ? "disabled" : ""}>Sync now</button>`)}
+      siteNav = Array.isArray(r.sites) ? r.sites : [];
+      show(`${head("Websites", "All websites", "Every site you look after at a glance. Click one for its full detail below: visits, Google search, calls and form requests, uptime and speed.", `${btn("Open folder", {do: "folder.open", name: "sites"}, "btn quiet")}${r.dashboard ? btn("Open in browser", {do: "sites.open", site: r.site}, "btn quiet") : ""}<button class="btn quiet" data-do="sites.check" ${busy ? "disabled" : ""}>Check now</button><button class="btn go" data-do="sites.sync" ${busy ? "disabled" : ""}>Sync now</button>`)}
         ${r.ready ? "" : '<p class="small" style="color:var(--warn)">site-monitor is not in the workspace folder.</p>'}
+        ${siteQuick(r.quick || [], r.site)}
+        <h2 id="smdetail" style="scroll-margin-top:12px">${esc(here?.name || "Details")}: full detail</h2>
         <div class="list"><div class="item">${choose}<div class="grow"><div class="t">${esc(here?.name || "No sites yet")} ${here ? `<span class="small muted">${esc(here.url)}</span>` : ""}</div>
             <div class="s">${r.synced ? `Last run ${esc(r.synced.replace("T", " "))} · ${runs}` : "No check has run yet: press Check now."}</div></div></div>
           <div class="item"><button class="switch ${on ? "on" : ""}" role="switch" aria-checked="${on}" aria-label="Automatic checks" data-js="smtoggle" data-on="${on ? 0 : 1}" ${t.exists ? "" : "disabled"}></button>
             <div class="grow"><div class="t">Automatic checks ${on ? "on" : "off"}</div><div class="s">${!t.exists ? "Not set up: the hourly Task Scheduler entry waits for your OK (STATUS.md in the project folder). Check now and Sync now work meanwhile." : on ? "Every hour; the day's first run from 10:00 is the full sync (traffic, Google, PageSpeed, domain)" : "Paused: Task Scheduler skips it until you turn it back on"}</div></div></div></div>
-        <details class="disclosure"><summary>Add a website</summary><div class="bar"><input id="smurl" placeholder="example.com" aria-label="Website address"><input id="smname" placeholder="Name (optional)" aria-label="Site name" maxlength="60"><button class="btn" data-js="smadd">Add</button></div>
+        <div class="list"><div class="item"><div class="grow"><div class="t">Client report</div><div class="s">A PDF in plain words, from the numbers already here. Saved to the client's folders and opened for you. Nothing is sent.</div>
+            <div class="bar"><select id="smdays" aria-label="Report period">${[7, 30, 90].map(d => `<option value="${d}" ${f.days === String(d) ? "selected" : ""}>Last ${d} days</option>`).join("")}</select><input id="smnote" placeholder="A note to the client (optional)" aria-label="Note to the client" maxlength="800" value="${esc(f.note)}"><button class="btn go" data-js="smreport" ${busy || !here ? "disabled" : ""}>Export report</button></div></div></div></div>
+        <details class="disclosure" ${f.url || f.name ? "open" : ""}><summary>Add a website</summary><div class="bar"><input id="smurl" placeholder="example.com" aria-label="Website address" value="${esc(f.url)}"><input id="smname" placeholder="Name (optional)" aria-label="Site name" maxlength="60" value="${esc(f.name)}"><button class="btn" data-js="smadd">Add</button></div>
           <p class="small muted">Uptime, speed, HTTPS, the SEO basics and the domain date work for any site right away. Cloudflare traffic, Google search and form requests are a line each in sites.toml.</p></details>
-        <details class="disclosure" ${r.command.running && r.command.title.startsWith("sites") ? "open" : ""}><summary>Console</summary><pre class="box" id="clog">${esc(logText) || "No command has run yet."}</pre></details>
+        <details class="disclosure" ${r.command.running && r.command.title.startsWith("sites") || cmdFailed(r.command, "sites") ? "open" : ""}><summary>Console</summary><pre class="box" id="clog">${esc(logText) || "No command has run yet."}</pre></details>
         ${r.html ? `<iframe id="smdash" name="${esc(this.skin(r.site))}" sandbox="allow-scripts allow-popups allow-popups-to-escape-sandbox" title="Website dashboard" style="width:100%;height:${this.fh || 900}px;border:0;display:block;margin-top:14px"></iframe>` : '<div class="empty"><b>No dashboard yet</b>Press Check now to build it.</div>'}`);
       // sandboxed with no same-origin, like the Analytics frame: the dashboard's script never sees the token
       if ($("#smdash")) $("#smdash").srcdoc = r.html;
-      $("#smsite")?.addEventListener("change", e => { this.site = e.target.value; try { localStorage.setItem("smsite", this.site); } catch {} this.render(); });
+      for (const k of Object.keys(f)) $("#sm" + k).addEventListener("input", e => { f[k] = e.target.value; });
+      // the note was written for the site being left: it must not ride along into another client's report
+      $("#smsite")?.addEventListener("change", e => { this.site = e.target.value; f.note = ""; try { localStorage.setItem("smsite", this.site); } catch {} this.render(); });
+      if (this.jump) { this.jump = false; $("#smdetail")?.scrollIntoView({block: "start"}); }
+      renderTools();
+    },
+  },
+
+  finals: {  // C:\Finals: the final cut of every animation and video, one section per subfolder (finals.py there picks them)
+    async render() {
+      const r = await api("finals?refresh=1").catch(noLoad("finals"));  // every open re-links new renders first
+      if (!r || page !== "finals") return;
+      const n = r.sections.reduce((t, s) => t + s.items.length, 0), seen = this.seen();
+      const fresh = r.changes.filter(c => c.at > seen), kind = new Map(fresh.filter(c => c.path).map(c => [c.path, c.kind]).reverse());
+      const when = at => new Date(at * 1000).toLocaleString([], {month: "short", day: "numeric", hour: "numeric", minute: "2-digit"});
+      const line = c => `<div class="small" style="margin:4px 0"><span class="tag ${c.kind === "new" ? "ok" : "warn"}">${c.kind === "new" ? "NEW" : "UPDATED"}</span> <b>${esc(c.name)}</b>${c.v ? ` → v${c.v}` : ""} <span class="muted">· ${esc(c.folder.replace(/^\d+\s+/, ""))} · ${when(c.at)}</span></div>`;
+      const banner = fresh.length ? `<div style="border:1px solid var(--accent);box-shadow:var(--glow);border-radius:var(--r);padding:12px 16px;margin:0 0 16px;background:var(--raise)">
+          <div style="display:flex;align-items:center;gap:12px"><div class="grow"><b style="color:var(--accent)">${fresh.length} new or updated since you last looked</b></div>${btn("Got it", {js: "finseen", at: r.changes[0].at}, "btn quiet")}</div>
+          ${fresh.slice(0, 8).map(line).join("")}${fresh.length > 8 ? `<div class="small muted">and ${fresh.length - 8} more in Change history below</div>` : ""}</div>` : "";
+      // what Claude Code spent on a video (video_tokens.py's estimate), dollars at API list price; nothing when none found
+      const spent = (t, c) => t ? `<span title="${Math.round(t).toLocaleString()} Claude Code tokens. An estimate: the requests that named this video's file, id or folder.">${num(t)} tokens${c ? ` · $${c.toFixed(2)}` : ""}</span>` : "";
+      const sum = (s, k) => s.items.reduce((t, v) => t + (v[k] || 0), 0);
+      const all = k => r.sections.reduce((t, s) => t + sum(s, k), 0);
+      const tile = v => `<figure style="margin:0"><video controls preload="metadata" playsinline style="width:100%;aspect-ratio:9/16;object-fit:contain;background:#000;border-radius:var(--r);display:block;${kind.has(v.path) ? "outline:2px solid var(--accent)" : ""}" data-src="/api/finals/file?name=${encodeURIComponent(v.path)}&t=${T}#t=1"></video>
+        <figcaption class="small" style="margin-top:6px"><div class="t" style="font-weight:500">${kind.has(v.path) ? `<span class="tag ${kind.get(v.path) === "new" ? "ok" : "warn"}">${kind.get(v.path) === "new" ? "NEW" : "UPDATED"}</span> ` : ""}${esc(v.name)}</div>
+          <div class="muted">${v.v ? `<b style="color:var(--text)">v${v.v}</b> · ` : ""}${v.changed ? when(v.changed) : esc(v.date)} · ${v.mb} MB</div>${v.tokens ? `<div style="color:var(--accent)">${spent(v.tokens, v.usd)}</div>` : ""}${btn("Show in folder", {do: "finals.show", path: v.path}, "btn quiet")}</figcaption></figure>`;
+      const hot = new Set([...kind.keys()].map(p => p.split("/")[0].replace(/^\d+\s+/, "")));
+      show(`${head("Create / Animations", "Animations", `Only the final version of every animation and video${n ? ` (${n})` : ""}. Old rounds, silent copies and 4K masters stay where they were filed.${r.note ? ` <span class="small muted">· ${esc(r.note)}</span>` : ""}`, btn("Open folder", {do: "folder.open", name: "finals"}, "btn quiet") + btn("Refresh", {js: "finrefresh"}, "btn go"))}
+        ${banner}
+        ${all("tokens") || r.counting ? `<p class="small muted" style="margin:0 0 14px">${all("tokens") ? `Claude Code spent about <b style="color:var(--text)">${spent(all("tokens"), all("usd"))}</b> on these videos. Under each one: its tokens and what they cost at API list price (the subscription covers them). An estimate from this PC's session logs: a request counts for the videos whose file, id or folder it touched. No number means none was found in them.` : ""}${r.counting ? " <b>Counting tokens now: the numbers shown are the last count's. Refresh in a minute.</b>" : ""}${(r.unpriced || []).length ? ` No price on file for ${esc(r.unpriced.join(", "))}: tokens counted, dollars not.` : ""}</p>` : ""}
+        ${r.sections.length ? r.sections.map((s, i) => `<details class="disclosure" ${(hot.size ? hot.has(s.name) : !i) ? "open" : ""}><summary>${esc(s.name)} <span class="muted small">${s.items.length}${sum(s, "tokens") ? ` · ${spent(sum(s, "tokens"), sum(s, "usd"))}` : ""}</span>${hot.has(s.name) ? ' <span class="tag ok">changed</span>' : ""}</summary>
+          <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:14px;margin-top:10px">${s.items.map(tile).join("")}</div></details>`).join("")
+          : '<div class="empty"><b>Nothing here yet</b>Run finals.py in C:\\Finals to gather the finals.</div>'}
+        ${r.changes.length ? `<details class="disclosure"><summary>Change history <span class="muted small">${r.changes.length}</span></summary>${r.changes.map(line).join("")}</details>` : ""}`);
+      // 230+ videos: a src on every tile made the browser open them all at once (even in closed sections), so each
+      // tile gets its src only when it scrolls into view or its section is opened
+      const io = new IntersectionObserver(es => es.forEach(e => { if (e.isIntersecting) { e.target.src = e.target.dataset.src; io.unobserve(e.target); } }));
+      document.querySelectorAll("#view video[data-src]").forEach(v => io.observe(v));
+    },
+    // when Ben last pressed Got it (this browser only); first visit: the last day's changes count as new
+    seen() { try { return +localStorage.getItem("finseen") || Date.now() / 1000 - 86400; } catch { return Date.now() / 1000 - 86400; } },
+  },
+
+  locations: {  // SilvaDes only: the scouting map. browse.py serves it on its own loopback port; this page only frames it
+    async render() {
+      show(head("Create & measure / Shoot locations", "Shoot locations", "Every spot with its light, airspace and sun times. Click the map to inspect any point, star and list spots per client, ask the local model.") + '<p class="small muted" id="locwait">Starting the map…</p>');
+      const r = await api("pricing/browse").catch(noLoad("locations", "#locwait"));
+      if (!r || page !== "locations") return;
+      $("#locwait").outerHTML = `<p class="small muted" style="margin:-6px 0 10px"><a href="${esc(r.url)}?theme=dark" target="_blank" rel="noopener">Open the map in its own window</a> for a bigger screen; stars, lists and pins are shared.</p><iframe id="locmap" src="${esc(r.url)}?theme=dark" title="Shoot locations map" sandbox="allow-scripts allow-same-origin allow-popups allow-popups-to-escape-sandbox allow-forms allow-modals" style="width:100%;height:max(640px, calc(100vh - 150px));border:1px solid var(--line);border-radius:var(--r);display:block;background:#fff"></iframe>`;
+    },
+  },
+
+  pricing: {  // Job quotes, one price list per brand. The brands, the rates, the math and the quote text all come from /api/pricing: none live in this file
+    brand: "silvades", brands: [], jobs: {}, state: null, r: null, by: new Map(), seq: 0, armed: 0, loaded: 0, t: 0,
+    usd: v => new Intl.NumberFormat("en-US", {style: "currency", currency: "USD"}).format(v),
+    async render(refresh) {
+      // cached: the page never waits on Google to open. It draws from the last good read, then re-reads behind itself
+      const brand = this.brand, r = await api(`pricing?brand=${brand}` + (refresh ? "&refresh=1" : "&cached=1")).catch(noLoad("pricing"));
+      if (!r || page !== "pricing" || brand !== this.brand) return;
+      this.use(r);
+      this.state ??= r.job;  // the job kept from last time (or the example); after that, the one on screen
+      this.draw(); this.send();
+      if (r.source.stale) this.reread();
+    },
+    async reread() {  // the Sheet again, behind the page: unchanged rates touch only the bar; new ones redraw, caret kept
+      if (this.busy) return;
+      this.busy = true;
+      const brand = this.brand, r = await api(`pricing?brand=${brand}&refresh=1`).catch(() => null);
+      this.busy = false;
+      if (!r || page !== "pricing" || brand !== this.brand) return;
+      const same = JSON.stringify([r.tasks, r.settings]) === JSON.stringify([this.r.tasks, this.r.settings]);
+      this.use(r);
+      if (same) { if (!$("#qbar details")?.open && !$("#qfeed")?.value) put($("#qbar"), this.bar()); return; }
+      const id = document.activeElement?.id;
+      this.draw(); this.send();
+      if (id) document.getElementById(id)?.focus();
+    },
+    use(r) { this.r = r; this.brands = r.brands; this.by = new Map(r.tasks.map(t => [t.task, t])); this.loaded = Date.now(); },
+    empty() {
+      const d = new Date(); d.setMinutes(d.getMinutes() - d.getTimezoneOffset());
+      return {client: "", job: "", date: d.toISOString().slice(0, 10), quote: "", days: "", rush: "None", miles: 0, commercial: false, flatHours: 0, example: false, lines: [], locations: this.noloc(), credit: {reason: "", amount: ""}};
+    },
+    noloc() { return {subject: "", time: "golden", aerial: true, near: "", date: "", top: 3, picks: [], dropped: []}; },
+    // what a find changes, by element id: its buttons, the spots, the map. Apart from the boxes above them, so a find (one
+    // starts by itself after a change: input() below) is drawn without redrawing a box Ben is typing in
+    locFound() {
+      const L = (this.state.locations ??= this.noloc()), gone = L.dropped?.length;
+      return {
+        qlocgo: `${gone ? btn(`Bring back ${gone} dropped`, {js: "qlocback"}, "btn quiet") : ""}<button class="btn" data-js="qloc"${this.finding ? " disabled" : ""}>${this.finding ? "Finding…" : "Find spots"}</button>`,
+        qlocs: L.picks.length ? L.picks.map((p, i) => `<div class="bar" style="align-items:flex-start;margin:10px 0;border-bottom:1px solid var(--line);padding-bottom:8px"><div class="grow"><b>${i + 1}. ${esc(p.name)} · ${esc(p.town)} · ${esc(p.distance)} mi</b>
+          <p class="small muted" style="margin:3px 0 0">${esc(p.times.join(", "))}. ${esc(p.aerialLabel)}${p.sun ? ` Sunrise ${esc(p.sun.sun_am)}, golden hour from ${esc(p.sun.golden_pm)}, sunset ${esc(p.sun.sun_pm)}, blue hour to ${esc(p.sun.civil_pm)}.` : ""}</p></div>
+          <button class="iconbtn" data-js="qlocdrop" data-id="${esc(p.id)}" aria-label="Drop ${esc(p.name)}" title="Drop and find another">${icon("x", "width:15px;height:15px")}</button></div>`).join("")
+          : '<div class="empty" style="margin-top:10px">No spots yet. Set what the shoot is for and click Find spots.</div>',
+        qlocmap: L.picks.length ? this.mapHtml || "" : "",
+      };
+    },
+    locDraw() { for (const [id, html] of Object.entries(this.locFound())) put($("#" + id), html); },
+    locPanel() {  // SilvaDes only: the shoot spots for this job (finder.py behind /api/pricing/locations), kept in the job
+      const s = this.state, L = (s.locations ??= this.noloc()), b = this.r.brand;
+      if (!b.commercial) return "";
+      const found = this.locFound(), opt = (list, v, blank) => (blank ? `<option value="">${blank}</option>` : "") + list.map(x => `<option value="${x}" ${x === v ? "selected" : ""}>${x}</option>`).join("");
+      const sel = (f, label, list, blank) => `<label class="qf"><span class="eyebrow">${label}</span><select id="ql-${f}" data-qloc="${f}">${opt(list, L[f], blank)}</select></label>`;
+      return `<h2>Shoot locations</h2>
+        <div class="qfields">${sel("subject", "Shoot is for", ["car", "truck", "business", "people", "product", "event", "boat", "drone-only"], "Anything")}${sel("time", "Light", ["sunrise", "golden", "day", "blue", "night"])}
+          <label class="qf"><span class="eyebrow">Client site (address), or blank for the shop</span><input id="ql-near" data-qloc="near" value="${esc(L.near)}" placeholder="123 Main St, Peoria, IL"></label>
+          <label class="qf"><span class="eyebrow">Shoot date</span><input id="ql-date" data-qloc="date" type="date" value="${esc(L.date)}"></label></div>
+        <div class="bar" style="margin:8px 0"><label class="qcheck" style="margin:0"><input type="checkbox" id="ql-aerial" data-qloc="aerial" ${L.aerial ? "checked" : ""}>Drone shots</label>
+          <label class="qunit" style="margin-left:auto"><input type="number" min="1" max="8" step="1" id="ql-top" data-qloc="top" value="${esc(L.top)}" aria-label="How many spots" style="width:56px"><span>spots</span></label><span class="bar" id="qlocgo" style="margin:0">${found.qlocgo}</span></div>
+        <div id="qlocs">${found.qlocs}</div><div id="qlocmap">${found.qlocmap}</div>`;
+    },
+    switcher() {
+      return `<div class="seg" role="group" aria-label="Price list">${this.brands.map(x => `<button data-js="qbrand" data-v="${esc(x.id)}" aria-pressed="${x.id === this.brand}" class="${x.id === this.brand ? "on" : ""}">${esc(x.name)}</button>`).join("")}</div>`;
+    },
+    draw() {
+      const s = this.state, k = this.r.settings, b = this.r.brand, pct = v => Math.round(v * 100);
+      if (!k) { show(head("Create / Quotes", "Pricing", esc(b.intro), this.switcher()) + '<div id="qbar"></div>'); return put($("#qbar"), this.bar()); }  // no rates to price with yet: only the way to connect them
+      const field = (f, label, more = "", help = "") => `<label class="qf"><span class="eyebrow">${label}</span><input id="qf-${f}" data-qf="${f}" value="${esc(s[f])}" ${more}>${help && `<span class="help">${help}</span>`}</label>`;
+      const rush = [["None", "None"], [b.rush[0], `${b.rush[0]} +${pct(k.rush48)}%`], [b.rush[1], `${b.rush[1]} +${pct(k.rushNext)}%`]];
+      show(`${head("Create / Quotes", "Pricing", esc(b.intro), this.switcher() + btn("Clear job", {js: "qclear"}, "btn quiet") + btn("Slicer", {do: "print.slicer"}, "btn quiet") + btn("Print Desk", {do: "print.desk"}, "btn quiet") + btn("Bambuddy", {do: "print.bambuddy"}, "btn quiet") + btn("Print jobs folder", {do: "print.incoming"}, "btn quiet"))}
+        <div id="qbar"></div>
+        <div class="studio-grid"><div>
+          <div class="qfields">${field("client", "Client", 'list="qclients" autocomplete="off"')}<datalist id="qclients"></datalist>${field("job", "Job")}${field("date", "Date", 'type="date"')}${field("quote", "Quote #", `placeholder="${esc(b.prefix)}-YYMMDD-NN"`)}${b.credit ? field("days", "Ready in (business days)", 'inputmode="numeric"') : ""}</div>
+          <p class="small" id="qflag" style="color:var(--warn);margin:8px 0 0">${s.example ? "Example job: replace it or clear it." : ""}</p>
+          <h2>Describe the job</h2>
+          <div class="bar" style="align-items:flex-start"><textarea id="qsay" aria-label="Describe the job" class="grow" rows="3" placeholder="Say or type it: who it's for, what they need, how soon, how far. The lines below are drafted from this, on this PC.">${esc(s.say || "")}</textarea><button class="mic" data-js="mic" data-target="#qsay" title="Speak (transcribed on this PC)" aria-label="Describe the job by voice"><svg class="i" viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21"/></svg></button></div>
+          <div class="bar" style="margin:6px 0 0"><span class="small muted grow" style="flex-basis:260px">A local model${hides("claudeapi") ? "" : " (or Claude: Paid API, about 2¢)"} picks the lines and guesses the hours. Check every line before you send it.</span>${hides("claudeapi") ? "" : (s.lines.length ? btn("Revise with Claude", {js: "qdraft", revise: "1", claude: "1"}, "btn quiet") : "") + btn("Draft with Claude", {js: "qdraft", claude: "1"}, "btn quiet")}${s.lines.length ? btn("Revise the quote", {js: "qdraft", revise: "1"}, "btn quiet") : ""}${btn("Draft the quote", {js: "qdraft"})}</div>
+          <h2>Lines</h2>
+          <input id="qadd" list="qtasks" aria-label="Add a task" placeholder="Add a task: type a few letters, or click for the whole card" autocomplete="off" style="width:100%"><datalist id="qtasks">${this.picker()}</datalist>
+          <div id="qlines">${this.lines()}</div>
+          <h2>Adders</h2>
+          <div class="field"><label>Rush</label><div class="seg">${rush.map(([v, l]) => `<button data-js="qrush" data-v="${v}" aria-pressed="${s.rush === v}" class="${s.rush === v ? "on" : ""}">${esc(l)}</button>`).join("")}</div></div>
+          <div class="qfields">${field("miles", "One-way miles", 'type="number" min="0" step="1" inputmode="decimal"', `First ${esc(k.freeMiles)} miles free, then ${this.usd(k.perMile)} a mile each way.`)}
+            ${field("flatHours", "Hands-on hours on flat-price items", 'type="number" min="0" step="0.25" inputmode="decimal"', "Your time on flat-price lines, for the $/hr check. Not billed.")}</div>
+          ${b.commercial ? `<label class="qcheck"><input type="checkbox" id="qf-commercial" data-qf="commercial" ${s.commercial ? "checked" : ""}>Business or ad use: +${pct(k.uplift)}% on ${esc(k.upliftCat)} lines</label>` : ""}
+          ${b.credit ? `<div class="qfields"><label class="qf"><span class="eyebrow">Credit: why the price is lower</span><input id="qcred-reason" data-qcred="reason" maxlength="120" value="${esc(s.credit?.reason || "")}" placeholder="Returning client, first job…"></label>
+            <label class="qf"><span class="eyebrow">Credit amount</span><input id="qcred-amount" data-qcred="amount" type="number" min="0" step="0.01" inputmode="decimal" value="${esc(s.credit?.amount ?? "")}"><span class="help">Line prices stay as they are; the quote shows the credit and its reason.</span></label></div>` : ""}
+          <div id="qloc">${this.locPanel()}</div>
+        </div><aside class="surface qrail" aria-label="Totals"><div id="qsum"><p class="muted">Pricing…</p></div>
+          <button class="btn go" data-js="qcopy" style="width:100%;margin-top:14px">Copy customer quote</button>
+          ${b.commercial ? '<button class="btn" data-js="qpdf" style="width:100%;margin-top:8px">PDF quote</button>' : ""}
+          <details id="qprev"><summary>Preview the customer quote</summary><textarea id="qtext" readonly rows="18" wrap="off" aria-label="Customer quote text"></textarea></details></aside></div>
+        <div id="qsaved"></div>`);
+      put($("#qbar"), this.bar());  // through put: the 2-minute re-read redraws the bar only when it changed
+      this.saved();
+    },
+    async saved() {  // the quotes Ben copied or printed, and where each stands; Open puts one back on the page
+      const brand = this.brand, r = await api(`pricing/quotes?brand=${brand}`).catch(() => null);  // an older server: no list
+      if (!Array.isArray(r?.quotes) || page !== "pricing" || brand !== this.brand) return;
+      this.last = r.last || {};
+      put($("#qclients"), (r.clients || []).map(c => `<option value="${esc(c)}"></option>`).join(""));  // existing customers, offered as Ben types
+      put($("#qsaved"), r.quotes.length ? `<h2>Saved quotes</h2><div class="list">${r.quotes.slice(0, 30).map(q => `<div class="item"><div class="grow">
+        <div class="t">${esc(q.number)} · ${esc(q.client || "No client")} · ${esc(this.usd(q.due ?? q.total))}</div>
+        <div class="s">${esc(q.job ? q.job + " · " : "")}sent ${esc(q.sent)}${q.valid ? `, good through ${esc(q.valid)}` : ""}</div></div>
+        <div class="seg" role="group" aria-label="Where ${esc(q.number)} stands">${r.statuses.map(st => `<button data-js="qstatus" data-n="${esc(q.number)}" data-v="${esc(st)}" aria-pressed="${q.status === st}" class="${q.status === st ? "on" : ""}">${esc(st)}</button>`).join("")}</div>
+        ${btn("Open", {js: "qopen", n: q.number}, "btn quiet")}</div>`).join("")}</div>` : "");
+    },
+    async keep(how) {  // Copy and PDF: the quote gets its number and is saved as sent. Never the example; a refusal is said, not a stop
+      if (this.state.example) return null;
+      const r = await api("pricing/keep", {...this.state, brand: this.brand, how}).catch(e => (toast(e.message, true), null));
+      if (!r?.number || page !== "pricing") return null;
+      this.state.quote = r.number;
+      if ($("#qf-quote")) $("#qf-quote").value = r.number;
+      this.saved();
+      return r;
+    },
+    bar() {
+      const src = this.r.source, n = src.problems.length, whose = this.r.brand.whose, Whose = esc(whose[0].toUpperCase() + whose.slice(1));
+      const when = ms => { const d = new Date(ms), t = d.toLocaleTimeString([], {hour: "numeric", minute: "2-digit"}); return d.toDateString() === new Date().toDateString() ? t : `${d.toLocaleDateString([], {month: "short", day: "numeric"})}, ${t}`; };
+      const text = src.kind === "live" ? `${src.stale ? "Rates" : "Live rates"} from ${whose} Google Sheet, as of ${when(src.at)}.${src.stale ? " Checking the Sheet for changes…" : ""}${n ? ` ${n} row${n > 1 ? "s" : ""} left out:` : ""}`
+        : src.kind === "cache" ? `Rates from ${whose} Sheet as of ${when(src.at)}. ${src.error}`
+        : !this.r.settings ? `No rates yet. ${src.error || `Connect ${whose} Sheet to read its rates.`}`
+        : `Using the built-in copy of your rates from ${src.builtIn}, which may not match your Sheet. ${src.kind === "no-feed" ? "Connect your Sheet to use its live rates." : src.error}`;
+      const feed = `<div class="bar" style="margin:10px 0 6px"><input id="qfeed" class="grow" placeholder="${Whose} Sheet's Web app URL, ending in /exec" aria-label="${Whose} Sheet's feed URL" autocomplete="off">${btn("Connect", {js: "qfeed"})}</div>
+        <p class="small muted" style="margin:0">${esc(this.r.brand.setup)}</p>`;
+      return `<div class="qsrc ${src.kind}" role="status"><div class="bar" style="margin:0"><span class="grow">${esc(text)}</span>${src.kind === "no-feed" ? "" : btn("Refresh", {js: "qrefresh"}, "btn quiet")}</div>
+        ${n ? `<ul>${src.problems.map(p => `<li>${esc(p)}</li>`).join("")}</ul>` : ""}${src.kind === "no-feed" || !this.r.settings ? feed : `<details><summary>Change the feed URL</summary>${feed}</details>`}</div>`;
+    },
+    picker() {
+      // a datalist: a few typed letters find the task on a long card; the label (category, rate) is searched too
+      const label = t => t.type === "Parts" ? `cost + ${Math.round((t.rate - 1) * 100)}%` : `${this.usd(t.rate)}/${t.unit}`;
+      return this.r.tasks.map(t => `<option value="${esc(t.task)}" label="${esc(t.cat)} · ${esc(label(t))}"></option>`).join("");
+    },
+    lines() {  // a line's rate is null until typed over: then it follows the card, so a change in the Sheet reaches an open job
+      if (!this.state.lines.length) return '<div class="empty" style="margin-top:10px">No lines yet. Pick a task above to start the job.</div>';
+      const del = l => `<button class="iconbtn" data-js="qdel" data-id="${l.id}" aria-label="Remove ${esc(l.task)}" title="Remove">${icon("x", "width:15px;height:15px")}</button>`;
+      return this.state.lines.map(l => {
+        const t = this.by.get(l.task);
+        if (!t) return `<div class="qline gone"><div><s>${esc(l.task)}</s><small>Not on ${esc(this.r.brand.whose)} rate card anymore. Remove it and add its replacement.</small></div><span></span><span></span><b>Left out</b>${del(l)}</div>`;
+        const step = t.unit.endsWith("hr") ? "0.25" : t.unit === "$ cost" ? "0.01" : "1";
+        return `<div class="qline"><div><div class="t">${esc(t.task)}</div><small>${esc(t.cat)} · ${esc(t.type.toLowerCase())}${t.taxable ? " · taxable" : ""}</small>
+          <input data-ql="part" data-id="${l.id}" value="${esc(l.part || "")}" maxlength="60" placeholder="Part name (optional)" aria-label="Part name for ${esc(t.task)}" style="display:block;width:100%;margin-top:4px"></div>
+          <label class="qunit"><input type="number" min="0" step="${step}" inputmode="decimal" id="qq-${l.id}" data-ql="qty" data-id="${l.id}" value="${esc(l.qty)}" aria-label="Quantity"><span>${esc(t.unit)}</span></label>
+          <div><label class="qunit"><span>$</span><input type="number" min="0" step="0.01" inputmode="decimal" id="qr-${l.id}" data-ql="rate" data-id="${l.id}" value="${esc(l.rate ?? t.rate)}" aria-label="Rate"${t.type === "Parts" ? ' disabled title="Parts bill at cost plus markup"' : ""}></label><small id="qc-${l.id}"></small></div>
+          <b id="qt-${l.id}"></b>${del(l)}</div>`;
+      }).join("");
+    },
+    redraw() { put($("#qlines"), this.lines()); put($("#qtasks"), this.picker()); },
+    input(el) {  // every field on the page: the job changes, then it is priced (and kept) once typing pauses
+      const s = this.state, d = el.dataset || {};
+      if (!s) return;
+      if (el.id === "qadd") {
+        if (!this.by.has(el.value)) return;
+        const id = Math.max(0, ...s.lines.map(l => l.id)) + 1;
+        s.lines.push({id, task: el.value, qty: 1, rate: null});
+        el.value = ""; this.redraw(); $("#qq-" + id)?.select();  // focused with the 1 selected: type the qty, Enter for the next task
+      } else if (el.id === "qsay") s.say = el.value;  // kept with the job; priced too, so it is saved
+      else if (d.qf) {
+        s[d.qf] = el.type === "checkbox" ? el.checked : el.value;
+        // an existing customer picked (or typed in full): the miles and site address of their last quote, said out loud
+        // because miles change the price. The address still waits for Find spots, like one typed by hand
+        const q = d.qf === "client" && this.last?.[el.value.trim().toLowerCase()];
+        if (q) {
+          s.miles = q.miles; (s.locations ??= this.noloc()).near = q.near;
+          if ($("#qf-miles")) $("#qf-miles").value = q.miles;
+          if ($("#ql-near")) $("#ql-near").value = q.near;
+          toast(`Miles (${q.miles || 0}) and address filled in from ${q.number} for ${q.client}.`);
+        }
+      } else if (d.qcred) (s.credit ??= {reason: "", amount: ""})[d.qcred] = el.value;
+      else if (d.qloc) {
+        const L = (s.locations ??= this.noloc());
+        L[d.qloc] = el.type === "checkbox" ? el.checked : el.value;
+        // The spots on screen were picked, and their sun times worked out, for the settings before this change. Sun times
+        // never sit under another date (2026-11-11: the quote printed the old date's under the new one): they leave the job
+        // at once, and once Ben has stopped changing things for 1.2 s the spots are found again. How many spots, and the
+        // address, still wait for the button: a half-typed address must not start the finder
+        if (["date", "subject", "time", "aerial"].includes(d.qloc) && (L.picks.length || this.finding)) {
+          if (d.qloc === "date") { L.picks.forEach(p => { p.sun = null; }); this.locDraw(); }
+          clearTimeout(this.lt); this.lt = setTimeout(() => { if (this.state?.locations === L) JS.qloc(); }, 1200);  // not for a job cleared or left meanwhile
+        }
+      } else if (d.ql) {
+        const l = s.lines.find(x => x.id === +d.id);
+        if (!l) return;
+        l[d.ql] = d.ql === "rate" && el.value === "" ? null : el.value;
+      } else return;
+      this.edited();
+    },
+    edited() {
+      if (this.state.example) { this.state.example = false; put($("#qflag"), ""); }  // any edit makes the example Ben's own job
+      clearTimeout(this.t); this.t = setTimeout(() => this.send(), 150);
+    },
+    async send() {  // an older answer never overwrites a newer one; a failed one clears the totals, so none on screen are stale
+      if (!this.r?.settings) return;
+      const n = ++this.seq, r = await api("pricing/quote", {...this.state, brand: this.brand}).catch(e => e);
+      if (n !== this.seq || page !== "pricing") return;
+      if (!(r instanceof Error)) return this.totals(r);
+      this.state.lines.forEach(l => put($("#qt-" + l.id), ""));
+      put($("#qsum"), `<p class="bad" style="margin:0">Not priced: ${esc(r.message)}</p>`);
+      $("#qtext").value = "";
+    },
+    totals(r) {
+      const c = r.result, f = r.fmt, k = this.r.settings, b = this.r.brand, usd = this.usd;
+      for (const l of c.lines) {
+        put($("#qt-" + l.id), esc(f.lines[l.id]));
+        put($("#qc-" + l.id), Math.abs(l.rate - l.card) < 1e-4 ? "" : `Card rate ${usd(l.card)}`);
+      }
+      const gone = this.state.lines.filter(l => !this.by.has(l.task)).length;
+      const warns = [...(gone ? [`${gone} line${gone > 1 ? "s aren't" : " isn't"} on ${b.whose} rate card anymore and ${gone > 1 ? "are" : "is"} left out of the total.`] : []), ...c.checks];
+      const rows = [["Line items, base", f.baseSubtotal]];
+      if (c.commercialAdder) rows.push(["Business or ad use", f.commercialAdder]);
+      if (c.rushAdder > 0.004) rows.push([`${b.rushRow} (+${Math.round(c.rushPct * 100)}%)`, f.rushAdder]);
+      // the Sheet's order: a minimum and a credit come before travel and tax, so the Total above is what is owed
+      if (c.minimum > 0.004) rows.push(["Raised to the minimum", f.minimum]);
+      if (c.credit > 0) rows.push([`Credit: ${this.state.credit?.reason || ""}`, "−" + f.credit]);
+      rows.push(["Travel", f.travel], [`Sales tax on ${f.taxable}`, f.tax]);
+      const hours = c.handsOn > 0, ok = c.effective >= k.floor, max = Math.max(100, Math.ceil(c.effective * 1.15 / 25) * 25);
+      const dl = pairs => `<dl class="qrows">${pairs.map(([a, b]) => `<div><dt>${esc(a)}</dt><dd>${b}</dd></div>`).join("")}</dl>`;
+      const due = c.due ?? c.total, fd = f.due ?? f.total;  // the same as the total since 2026-11-14 (credit before tax)
+      put($("#qsum"), `<div class="eyebrow">Total</div><div class="qtotal" aria-live="polite">${esc(fd)}</div>${dl(rows.map(([a, b]) => [a, esc(b)]))}
+        ${due >= k.depositMin || b.noDeposit ? dl([[b.deposit, `<b>${esc(f.dueDeposit ?? f.deposit)}</b>`], [b.balance, esc(f.dueBalance ?? f.balance)]]) + (b.noDeposit && !k.depositShare ? `<p class="small muted" style="margin:0">${esc(b.noDeposit)}</p>` : "")
+          : dl([["Paid in full up front", `<b>${esc(fd)}</b>`]]) + `<p class="small muted" style="margin:0">Jobs under ${usd(k.depositMin)} are paid when ordered.</p>`}
+        <div class="qgauge"><div class="bar" style="margin:0"><span class="small muted grow">${esc(b.hourly)}</span><span class="tag ${hours && !ok ? "warn" : ""}">${!hours ? "Add hours" : !k.floor ? "Floor not set" : ok ? "At or above floor" : `Under floor by ${usd(k.floor - c.effective)}`}</span></div>
+          <div class="qeff">${usd(c.effective)}/hr</div>
+          <div class="meter ${!hours ? "idle" : ok ? "" : "due"}"><i style="width:${Math.min(100, c.effective / max * 100)}%"></i><b class="qtick" style="left:${k.floor / max * 100}%"></b></div>
+          <div class="meterrow"><span>$0</span><span>floor ${usd(k.floor)}</span><span>${usd(max).replace(".00", "")}</span></div>
+          <p class="small muted" style="margin:6px 0 0">${hours ? `${esc(f.earned)} over ${+c.handsOn.toFixed(2)} hands-on hr. Machine time, material and parts are left out.` : "Add hourly lines or your hours on flat-price items to see what this job pays you."}</p></div>
+        ${warns.length ? `<ul class="qwarn">${warns.map(w => `<li>${esc(w)}</li>`).join("")}</ul>` : ""}`);
+      $("#qtext").value = r.text;
+    },
+    live() {  // the 4 s poll: every 2 minutes, the rates again
+      // not started under Ben's hands: a redraw would drop a pasted feed URL; the next poll tries again
+      const busy = ["INPUT", "SELECT", "TEXTAREA"].includes(document.activeElement?.tagName) || $("#qbar details")?.open || $("#qfeed")?.value;
+      if (this.r && !busy && Date.now() - this.loaded >= 120000) return this.reread();
     },
   },
 
@@ -1275,7 +1824,7 @@ const VIEWS = {
         ].filter(([n]) => !S?.share || n.startsWith("Ollama") || n in S.services).map(([n, url, kind, key]) => `<tr><td>${n}</td><td class="mono">${url}</td><td class="small faint">${kind}</td><td class="small">${key}</td><td>${btn("Copy", {js: "copytext", text: url}, "btn quiet")}</td></tr>`).join("")}</table>
         ${S?.share ? "" : '<h2>Cloud</h2><div id="acloud"></div>'}
         <h2>Free cloud</h2><p class="small muted">Takes what would go to Claude (deep questions, a game running, the cap reached), at no cost.${S?.share ? "" : ' Set up in OmniRoute: add free providers (Gemini AI Studio, Groq, OpenRouter, NVIDIA NIM), make a combo named <span class="mono">free</span>, create an API key and paste it here.'} Free tiers may train on what they get: never attachments or your Knowledge. config.toml <span class="mono">[free]</span>.</p>
-        <div class="bar" id="afree"><input id="freekey" type="password" autocomplete="off" placeholder="API key" style="flex:1;min-width:200px">${btn("Save key", {js: "freekey"})}${btn("Test", {do: "free.test"}, "btn quiet")}</div><p class="small" id="afreest"></p>
+        <div class="bar" id="afree"><input id="freekey" aria-label="Free cloud API key" type="password" autocomplete="off" placeholder="API key" style="flex:1;min-width:200px">${btn("Save key", {js: "freekey"})}${btn("Test", {do: "free.test"}, "btn quiet")}</div><p class="small" id="afreest"></p>
         <p class="small faint">Never connect a Claude or Codex subscription login to OmniRoute or any other gateway: Anthropic's terms do not allow it.</p>`);
       this.live();
     },
@@ -1296,13 +1845,13 @@ const VIEWS = {
     kind: "all",
     async render() {
       show(`${head("Manage / Usage", "Activity", "Usage across Agent OS and your own Claude Code and Codex sessions, and everything that happened.")}
-        <h2>Usage, last 14 days<span class="grow"></span>${btn("Recount", {js: "urefresh"}, "btn quiet")}</h2><div id="ulist"><p class="muted">Counting (ccusage reads the local logs)…</p></div>
+        <h2>Usage<span class="grow"></span>${btn("Recount", {js: "urefresh"}, "btn quiet")}</h2><div id="ulist"><p class="muted">Counting (ccusage reads the local logs)…</p></div>
         <h2>Timeline<span class="grow"></span><span class="seg">${["all", "task", "agent", "desk", "update"].map(k => `<button data-js="tkind" data-k="${k}" class="${this.kind === k ? "on" : ""}">${k}</button>`).join("")}</span></h2><div id="tfeed"></div>`);
       api("timeline").then(rows => { this.rows = rows; this.feed(); }).catch(e => toast(e.message, true));
       this.usage();
     },
-    feed() { if ($("#tfeed")) $("#tfeed").innerHTML = `<table>${(this.rows || []).filter(r => this.kind === "all" || r[1] === this.kind).map(([at, kind, text]) => `<tr><td class="small faint" style="white-space:nowrap">${esc(at.slice(5, 16))}</td><td class="small">${esc(kind)}</td><td class="clip" title="${esc(text)}">${esc(text)}</td></tr>`).join("")}</table>`; },
-    src: "all", metric: "tokens",
+    feed() { if ($("#tfeed")) $("#tfeed").innerHTML = `<table>${(this.rows || []).filter(r => this.kind === "all" || r[1] === this.kind).map(([at, kind, text]) => `<tr class="${isNew("activity", at) ? "isnew" : ""}${/\b(fail(ed)?|error|exit [1-9]|refused)\b/i.test(text) ? " failed" : ""}"><td class="small faint" style="white-space:nowrap">${esc(at.slice(5, 16))}${newTag("activity", at)}</td><td><span class="kind ${esc(kind)}">${esc(kind)}</span></td><td class="clip" title="${esc(text)}">${esc(text)}</td></tr>`).join("")}</table>`; },
+    src: "all", metric: "tokens", range: "14",
     async usage(refresh) {
       try {
         this.u = await api("usage" + (refresh ? "?refresh=1" : ""));
@@ -1314,12 +1863,16 @@ const VIEWS = {
       if (!u || !el) return;
       const usd = v => v ? "$" + v.toFixed(2) : "", full = n => (n || 0).toLocaleString();
       const srcs = this.src === "all" ? ["claude", "codex"] : [this.src];
-      const PARTS = [["Output", "var(--accent)"], ["Input", "#7ad7ff"], ["Cache write", "var(--warn)"], ["Cache read", "#666"]];  // server order
-      const rows = u.days.map(([d, x]) => {
+      const PARTS = [["Output", "var(--accent)"], ["Input", "var(--info)"], ["Cache write", "var(--warn)"], ["Cache read", "var(--line2)"]];  // server order
+      const RANGES = {"14": "14 days", "90": "90 days", all: "all time"};
+      const from = this.range === "all" ? "" : new Date(Date.now() - (this.range - 1) * 864e5).toLocaleDateString("sv");  // local YYYY-MM-DD
+      const every = u.days.map(([d, x]) => {  // every day the ledger kept, newest first
         const p = [0, 0, 0, 0];
         srcs.forEach(s => (x[s + "_parts"] || []).forEach((v, i) => p[i] += v));
         return {d, x, p, tok: srcs.reduce((a, s) => a + (x[s] || 0), 0), usd: srcs.reduce((a, s) => a + (x[s + "_usd"] || 0), 0)};
       });
+      const rows = every.filter(r => r.d >= from);
+      const ever = every.reduce((a, r) => a + r.tok, 0), first = every.findLast(r => r.tok)?.d || "–";
       const sum = f => rows.reduce((a, r) => a + f(r), 0);
       const tot = sum(r => r.tok), out = sum(r => r.p[0]), cr = sum(r => r.p[3]), cost = sum(r => r.usd);
       const peak = rows.reduce((a, r) => r.tok > a.tok ? r : a, {tok: 0, d: "–"});
@@ -1328,50 +1881,79 @@ const VIEWS = {
       const max = Math.max(1e-9, ...rows.map(val));
       const seg = (k, v, label) => `<button data-js="uset" data-f="${k}" data-v="${v}" class="${this[k] === v ? "on" : ""}">${label}</button>`;
       const share = (v, of) => `<div class="meter" style="margin:3px 0 0"><i style="width:${of ? Math.max(0.5, 100 * v / of) : 0}%"></i></div>`;
-      const chart = [...rows].reverse().map(r => {
+      const step = Math.ceil(rows.length / 16), dense = rows.length > 31;  // long ranges: fewer labels, no values
+      const chart = [...rows].reverse().map((r, i) => {
         const v = val(r);
         const segs = this.metric === "tokens" ? r.p.map((n, i) => n ? `<i style="flex:${n};background:${PARTS[i][1]}"></i>` : "").join("") : '<i style="flex:1;background:var(--accent2)"></i>';
         const tip = `${r.d}\n${this.metric === "cost" ? usd(v) || "$0" : full(v) + " tokens"}` + (this.metric === "tokens" ? PARTS.map(([n], i) => `\n${n}: ${full(r.p[i])}`).join("") : "");
-        return `<div class="ucol" title="${esc(tip)}"><b>${v ? fmtv(v) : ""}</b><div class="ustack" style="height:${100 * v / max}%">${segs}</div><span>${esc(r.d.slice(5))}</span></div>`;
+        return `<div class="ucol" title="${esc(tip)}"><b>${v && !dense ? fmtv(v) : ""}</b><div class="ustack" style="height:${100 * v / max}%">${segs}</div><span>${i % step ? "" : esc(r.d.slice(5))}</span></div>`;
       }).join("");
-      const models = (u.models || []).filter(m => srcs.includes(m[1])), mtot = models.reduce((a, m) => a + m[2], 0);
+      const mm = {};  // [name, tool, tokens, output, API-rate USD] over the days shown
+      rows.forEach(r => srcs.forEach(s => (r.x[s + "_models"] || []).forEach(([n, t, o, c]) => {
+        const m = mm[s + n] ||= [n, s, 0, 0, 0];
+        m[2] += t; m[3] += o; m[4] += c;
+      })));
+      const models = Object.values(mm).sort((a, b) => b[2] - a[2]), mtot = models.reduce((a, m) => a + m[2], 0);
       const ptot = u.projects.reduce((a, p) => a + p[1], 0);
-      el.innerHTML = `<div class="bar"><span class="seg">${seg("src", "all", "All")}${seg("src", "claude", "Claude Code")}${seg("src", "codex", "Codex")}</span><span class="grow"></span><span class="seg">${seg("metric", "tokens", "Tokens")}${seg("metric", "output", "Output")}${seg("metric", "cost", "API-rate $")}</span></div>
+      const machtot = (u.machines || []).reduce((a, m) => a + m[1], 0);
+      el.innerHTML = `<div class="bar"><span class="seg">${seg("src", "all", "All")}${seg("src", "claude", "Claude Code")}${seg("src", "codex", "Codex")}</span><span class="seg">${Object.entries(RANGES).map(([v, label]) => seg("range", v, v === "all" ? "All" : label)).join("")}</span><span class="grow"></span><span class="seg">${seg("metric", "tokens", "Tokens")}${seg("metric", "output", "Output")}${seg("metric", "cost", "API-rate $")}</span></div>
         <div class="metricstrip" style="grid-template-columns:repeat(auto-fit, minmax(170px, 1fr))">
-          <div class="metric" title="${full(ptot)} tokens"><span class="name">Claude Code, all time</span><strong>${num(ptot)}</strong><small>${u.projects.length} projects</small></div>
-          <div class="metric" title="${full(tot)} tokens"><span class="name">Tokens, 14 days</span><strong>${num(tot)}</strong><small>peak ${esc(peak.d.slice(5))}: ${num(peak.tok)}</small></div>
+          <div class="metric" title="${full(ever)} tokens"><span class="name">Tokens, all time</span><strong>${num(ever)}</strong><small>since ${esc(first)} · ${u.projects.length} projects</small></div>
+          <div class="metric" title="${full(tot)} tokens"><span class="name">Tokens, ${RANGES[this.range]}</span><strong>${num(tot)}</strong><small>peak ${esc(peak.d.slice(5))}: ${num(peak.tok)}</small></div>
           <div class="metric" title="${full(out)} tokens"><span class="name">Output written</span><strong>${num(out)}</strong><small>${num(out / Math.max(1, rows.length))} per active day</small></div>
           <div class="metric" title="${full(cr)} tokens"><span class="name">Cache reads</span><strong>${tot ? (100 * cr / tot).toFixed(1) : 0}%</strong><small>${num(cr)} re-read context, billed cheap</small></div>
           <div class="metric"><span class="name">API-rate est.</span><strong>${usd(cost) || "$0"}</strong><small>usage on subscriptions, not a charge</small></div>
         </div>
-        <div class="ubars">${chart}</div>
+        <div class="ubars" style="gap:${dense ? 1 : 6}px">${chart}</div>
         ${this.metric === "tokens" ? `<div class="ulegend">${PARTS.map(([n, c]) => `<span><i style="background:${c}"></i>${n}</span>`).join("")}</div>` : ""}
         <table><tr><th>Day</th><th>Tokens</th><th>Output</th><th>Input</th><th>Cache write</th><th>Cache read</th><th>API-rate est.</th><th title="calls: local / free / cloud">Agent OS calls</th></tr>
           ${rows.map(r => `<tr><td style="white-space:nowrap">${esc(r.d)}</td><td title="${full(r.tok)}"><b>${r.tok ? num(r.tok) : ""}</b></td>${r.p.map(n => `<td class="small" title="${full(n)}">${n ? num(n) : ""}</td>`).join("")}<td class="faint">${usd(r.usd)}</td><td class="small faint">${r.x.os_local || r.x.os_free || r.x.os_cloud ? [r.x.os_local, r.x.os_free, r.x.os_cloud].map(n => n || 0).join(" / ") : ""}</td></tr>`).join("")}</table>
         <h2>By model</h2><table><tr><th>Model</th><th>Tool</th><th style="width:34%">Share of tokens</th><th>Tokens</th><th>Output</th><th>API-rate est.</th></tr>${models.map(([n, k, t, o, c]) => `<tr><td class="mono small">${esc(n)}</td><td class="small faint">${k === "claude" ? "Claude Code" : "Codex"}</td><td><span class="small">${mtot ? (100 * t / mtot).toFixed(1) : 0}%</span>${share(t, mtot)}</td><td title="${full(t)}">${num(t)}</td><td class="small" title="${full(o)}">${num(o)}</td><td class="faint">${usd(c) || (k === "codex" ? "in daily total" : "")}</td></tr>`).join("") || '<tr><td colspan="6" class="muted">No model usage in this window.</td></tr>'}</table>
+        ${(u.machines || []).length > 1 ? `<h2>Claude Code by machine</h2><table><tr><th>Machine</th><th style="width:34%">Share of tokens</th><th>Tokens</th><th>API-rate est.</th><th>Last used</th></tr>${u.machines.map(([n, t, c, last]) => `<tr><td>${esc(n)}</td><td><span class="small">${machtot ? (100 * t / machtot).toFixed(1) : 0}%</span>${share(t, machtot)}</td><td title="${full(t)}">${num(t)}</td><td class="faint">${usd(c)}</td><td class="small">${esc(last)}</td></tr>`).join("")}</table><p class="small faint">Other machines come from the shared Sheet "Claude Token Usage (all machines)" and are counted in everything on this page.</p>` : ""}
+        ${paidApi ? `<h2>Paid API <span class="tag ${paidApi.on ? "warn" : ""}">${paidApi.on ? "on" : "off"}</span></h2><table><tr><th>When</th><th>What</th><th>Billed</th></tr>${paidApi.batches.map(b => `<tr><td class="small" style="white-space:nowrap">${esc(b.sent.replace("T", " "))}</td><td>Lead look-ups: ${b.count} leads (Claude API, web search)${b.ended ? "" : ' <span class="tag warn">out now</span>'}</td><td>${b.ended ? "$" + b.usd.toFixed(2) : "pending"}</td></tr>`).join("")}${paidApi.claude ? `<tr><td class="small">${esc(paidApi.claude_last)}</td><td>Claude API buttons (quotes, analytics, websites, Studio, clips): ${paidApi.claude} request${paidApi.claude > 1 ? "s" : ""} this month</td><td>$${(paidApi.claude_usd || 0).toFixed(2)}</td></tr>` : ""}${paidApi.gemini ? `<tr><td class="small">${esc(paidApi.gemini_last)}</td><td>Gemini direct: ${paidApi.gemini} request${paidApi.gemini > 1 ? "s" : ""} this month</td><td class="faint">in your Google project</td></tr>` : ""}${paidApi.batches.length || paidApi.gemini || paidApi.claude ? "" : '<tr><td colspan="3" class="muted">Nothing has billed your API keys.</td></tr>'}</table><p class="small faint">Only calls billed to your own API keys. Everything else on this page is your Claude and Codex plans, priced at API rates for comparison. The switch is the Paid API pill in the top bar.</p>` : ""}
         <h2>Claude Code by project</h2><table><tr><th>Project</th><th style="width:34%">Share of tokens</th><th>Tokens</th><th>API-rate est.</th><th>Last used</th></tr>${u.projects.map(([n, t, c, last]) => `<tr><td>${esc(n)}</td><td><span class="small">${ptot ? (100 * t / ptot).toFixed(1) : 0}%</span>${share(t, ptot)}</td><td title="${full(t)}">${num(t)}</td><td class="faint">${usd(c)}</td><td class="small">${esc(last)}</td></tr>`).join("")}</table>
-        <p class="small faint">Hover any number for the exact count. Projects cover all Claude Code sessions ever logged, not only the last 14 days.</p>`;
+        <p class="small faint">Hover any number for the exact count. Counts are kept in the Agent OS ledger (by the 11:00 update and each Recount), so they outlive Claude Code deleting its logs after 30 days. Projects are all time.</p>`;
     },
   },
 
   system: {
+    look() {  // the theme cards and the look settings; a click applies at once and is remembered on this PC
+      const el = $("#slook"); if (!el) return;
+      const look = lookGet(), today = lookTheme({theme: "daily"});
+      const card = (id, name, mood, v) => `<button class="theme ${look.theme === id ? "on" : ""}" data-js="theme" data-id="${id}" aria-pressed="${look.theme === id}"
+        style="--tb:${v.bg};--tr:${v.raise};--tl:${v.line2};--ta:${v.accent};--tn:${v.new}"><span class="sw"><i></i><i></i><i></i>${look.theme === id ? '<span class="on-mark">in use</span>' : ""}</span><b>${esc(name)}</b><small>${esc(mood)}</small></button>`;
+      const seg = (k, opts) => `<span class="seg" role="group" aria-label="${k}">${opts.map(([v, l]) => `<button data-js="lookopt" data-k="${k}" data-v="${v}" class="${look[k] === v ? "on" : ""}" aria-pressed="${look[k] === v}">${l}</button>`).join("")}</span>`;
+      el.innerHTML = `<div class="themes">${THEMES.map(t => card(t.id, t.name, t.mood, t.v)).join("")}${card("daily", "Surprise me", `A different dark mood every day. Today: ${today.name}.`, today.v)}</div>
+        <div class="lookopts"><label class="small muted">Glow ${seg("glow", [["on", "On"], ["off", "Off"]])}</label>
+        <label class="small muted">Corners ${seg("corners", [["sharp", "Sharp"], ["round", "Rounded"]])}</label>
+        <label class="small muted">Motion ${seg("motion", [["full", "Full"], ["calm", "Calm"]])}</label></div>
+        <p class="small faint" style="margin-top:10px">Colours carry meaning in every theme: the accent is you and HyperDesk, <span class="ok">green-ish</span> is good, <span class="warn">amber</span> needs a look, <span class="bad">red</span> failed, <span style="color:var(--new)">purple-ish New</span> happened since you last opened that page. The Analytics dashboard follows the theme too.</p>`;
+    },
     async render() {
-      show(`${head("Manage / This PC", "System", 'Health checks (the same as <span class="mono">agent-os doctor</span>), updates, checks, and what is installed.')}
+      show(`${head("Manage / This PC", "System", 'Your look and colours, health checks (the same as <span class="mono">agent-os doctor</span>), updates, checks, and what is installed.')}
+        <h2>Look &amp; feel</h2><div id="slook"></div>
         <h2>Health<span class="grow"></span>${btn("Run checks", {do: "health"}, "btn quiet")}</h2><div id="shealth"></div>
         ${hides("updates") ? "" : `<h2>Updates<span class="grow"></span>${btn("Check", {do: "update_check"}, "btn quiet")}${btn("Update now", {do: "update", confirm: "Update the agent tools to their newest release at least 7 days old? Each one is checked and rolled back if it fails."})}</h2>
         <p class="small faint" id="ssched"></p><pre class="box" id="supd">…</pre>`}
-        ${hides("improve") ? "" : `<h2>Improve<span class="grow"></span>${btn("Run self-check", {do: "improve"}, "btn quiet")}</h2>
+        ${hides("improve") ? "" : `<h2>Improve<span class="grow"></span>${btn("Test self-repair", {do: "selftest", confirm: "Test the no-paid repair chain once: the free tier, opencode on it and on this PC's qwen-agent, then a local review. No Claude, Codex or Gemini. It holds the GPU for a few minutes (it needs OmniRoute or about 11.5 GB of free VRAM). Run it?"}, "btn quiet")}${btn("Run self-check", {do: "improve"}, "btn quiet")}</h2>
+        <div id="srep"></div>
+        <p class="small" style="margin-top:14px"><b>This week's self-check</b></p>
         <p class="small faint">What failed, was asked again, or cost cloud tokens this week (no model calls; the daily update runs it too). Fix hands one to Agent OS on itself: free and local AI build, test and review it, no paid AI, and it waits for your merge.</p><div id="simp"></div>`}
-        <h2>Console<span class="grow"></span>${S?.share ? "" : btn("Smoke test", {do: "smoke", confirm: "One tiny request to each tier, including Claude and Codex (a sliver of subscription usage). Run it?"}, "btn quiet")}${S?.share ? "" : btn("Local bench", {do: "bench"}, "btn quiet")}</h2>
+        <h2>Voice input</h2><div class="bar"><select id="vmic" aria-label="Microphone for voice input" style="flex:1"><option value="">Windows default microphone</option></select></div>
+        <p class="small faint" id="vmicnote">Every mic button records with this one. Speech is turned into text on this PC.</p>
+        <h2>Console<span class="grow"></span>${S?.share ? "" : btn("Smoke test", {do: "smoke", confirm: "One tiny request to each tier, including Claude and Codex (a sliver of subscription usage; skipped past the daily cap). Run it?"}, "btn quiet")}${S?.share ? "" : btn("Local bench", {do: "bench"}, "btn quiet")}</h2>
         <pre class="box" id="clog">${esc(logText) || "No command has run yet."}</pre>
         <div id="sman"></div>
         <h2>Folders</h2><div class="bar">${["workspace", "artifacts", "logs", "AgentOS", "LocalAI", "images"].filter(hasFolder).map(f => btn(f, {do: "folder.open", name: f}, "btn quiet")).join("")}</div>`);
+      micList().catch(() => {});
+      this.look();
       this.live();
       api("system").then(s => {
         if (!$("#shealth")) return;  // left the page meanwhile
         if ($("#ssched")) { $("#ssched").textContent = s.schedule; $("#supd").textContent = s.update_log; }
-        const imp = s.improve;
-        if ($("#simp")) $("#simp").innerHTML = !imp.at ? '<p class="muted">Not run yet.</p>' : (imp.found.length ? `<div class="list">${imp.found.map((f, i) => `<div class="item"><div class="grow"><div class="t">${esc(f.what)}</div><div class="s" style="white-space:pre-wrap">${esc(f.evidence)}</div></div>${f.task ? `<div class="acts2" style="opacity:1">${btn("Fix", {do: "improve.fix", i, at: imp.at, confirm: `Hand this to Agent OS? One task on Agent OS itself, built and tested by free and local AI (no paid AI); it ends at your merge.\n\n${f.task}`})}</div>` : ""}</div>`).join("")}</div>` : '<p class="muted">Nothing to improve this week.</p>') + `<p class="small faint">Checked ${esc(imp.at)}</p>`;
+        const imp = s.improve, fixable = imp.found.filter(f => f.task).length;
+        this.rep = s.selfrepair; this.live();
+        if ($("#simp")) $("#simp").innerHTML = !imp.at ? '<p class="muted">Not run yet.</p>' : (imp.found.length ? `<p class="small"><b class="warn">${imp.found.length}</b> ${imp.found.length === 1 ? "thing" : "things"} to look at${fixable ? ` · <b class="ok">${fixable}</b> can be handed to Fix` : ""}. Each one says what to do.</p><div class="list">${imp.found.map((f, i) => `<div class="item"><div class="grow"><div class="t">${esc(f.what)}</div><div class="s" style="white-space:pre-wrap">${esc(f.evidence)}</div></div>${f.task || f.actions?.length ? `<div class="acts2" style="opacity:1">${(f.actions || []).map(x => btn(x.label, {do: x.do, ...(x.task ? {task: x.task} : {}), ...(x.only ? {only: x.only} : {}), confirm: x.confirm})).join("")}${f.task ? btn("Fix", {do: "improve.fix", i, at: imp.at, confirm: `Hand this to Agent OS? One task on Agent OS itself, built and tested by free and local AI (no paid AI); it ends at your merge.\n\n${f.task}`}) : ""}</div>` : ""}</div>`).join("")}</div>` : '<p class="muted">Nothing to improve this week.</p>') + `<p class="small faint">Checked ${esc(imp.at)}</p>`;
         $("#sman").innerHTML = s.manifest.length ? `<h2>Installed by Agent OS</h2><table><tr><th>Component</th><th>Version</th><th>Since</th><th>Uninstall</th></tr>${s.manifest.map(m => `<tr><td>${esc(m.component)}</td><td class="small">${esc(m.version)}</td><td class="small">${esc(m.date)}</td><td class="mono small faint">${esc(m.uninstall)}</td></tr>`).join("")}</table>` : "";
       }).catch(e => toast(e.message, true));
     },
@@ -1379,6 +1961,38 @@ const VIEWS = {
       if (!S || !$("#shealth")) return;
       const h = S.health;
       put($("#shealth"), (h.running ? '<p class="muted">Checking…</p>' : "") + (h.results.length ? `<table><tr><th>Check</th><th>Status</th><th>Detail</th><th>Fix</th></tr>${h.results.map(([n, st, d, f]) => `<tr><td>${esc(n)}</td><td class="${{PASS: "ok", WARN: "warn", FAIL: "bad"}[st] || ""}">${esc(String(st).toLowerCase())}</td><td class="small">${esc(d)}</td><td class="small faint">${esc(f)}</td></tr>`).join("")}</table><p class="small faint">Checked ${esc(h.at)}</p>` : h.running ? "" : '<p class="muted">Not checked yet: press Run checks.</p>'));
+      this.repair();
+    },
+    // Test self-repair, in plain words: a live bar while it runs (read from the console lines selftest prints),
+    // then one card per link of the chain from state\selfrepair.json
+    repair() {
+      const el = $("#srep");
+      if (!el) return;
+      const LINKS = [["free", "Free cloud AI", "answers a test question"], ["opencode-free", "Free AI coder", "makes a test code edit"],
+        ["opencode-local", "This PC's AI coder", "makes a test edit on your GPU (the slow one)"], ["review", "Local reviewer", "checks a change before you merge it"]];
+      const ICON = {PASS: "✓", WARN: "!", FAIL: "✗"}, TONE = {PASS: "ok", WARN: "warn", FAIL: "bad"}, WORD = {PASS: "Works", WARN: "Skipped", FAIL: "Broken"};
+      const c = S.command || {}, mine = c.title === "self-repair test", running = mine && c.running;
+      let res = {}, at = "just now";
+      if (mine) for (const [, st, n, d] of logText.matchAll(/^(PASS|WARN|FAIL)\s+(\S+)\s+(.*)$/gm)) res[n] = {st, d};
+      if (!running && !Object.keys(res).length) {
+        Object.entries(this.rep?.steps || {}).forEach(([n, v]) => res[n] = {st: v.slice(0, 4), d: v.slice(6)});
+        at = this.rep?.at || "";
+      }
+      const done = LINKS.filter(([n]) => res[n]).length, ok = LINKS.filter(([n]) => res[n]?.st === "PASS").length;
+      const chips = LINKS.map(([n, label], i) => `<span class="${res[n] ? {PASS: "done", WARN: "warn", FAIL: "bad"}[res[n].st] : running && i === done ? "now" : ""}">${res[n] ? ICON[res[n].st] + " " : ""}${label}</span>`).join("");
+      if (running) return put(el, `<p class="small"><b>Testing the self-repair chain</b>: each link is one AI HyperDesk uses to fix itself. Free and local only.</p>
+        <div class="meter" role="progressbar" aria-label="Self-repair test progress" aria-valuemin="0" aria-valuemax="4" aria-valuenow="${done}"><i style="width:${Math.max(4, done / 4 * 100)}%"></i></div>
+        <div class="meterrow"><span>Link <b>${Math.min(done + 1, 4)} of 4</b></span><span>${LINKS[done] ? `now: <b>${LINKS[done][1]}</b> ${LINKS[done][2]}` : "finishing"}</span></div><div class="steps">${chips}</div>`);
+      if (!done) return put(el, '<p class="muted small">The self-repair chain has not been tested yet. Press <b>Test self-repair</b>: a few minutes, free and local AI only.</p>');
+      const bad = LINKS.some(([n]) => res[n]?.st === "FAIL");
+      const say = ok === 4 ? "All good: HyperDesk can repair itself with free and local AI." : bad ? "A link is broken, so a Fix may not finish. Hover its card for the reason." : "Nothing is broken, but a link could not run. Its card says why; sort that, then test again.";
+      put(el, `<p class="small"><b>Self-repair chain</b>: <span class="${ok === 4 ? "ok" : bad ? "bad" : "warn"}">${say}</span></p>
+        <div class="meter ${ok === 4 ? "" : "due"}" role="progressbar" aria-label="Links of the self-repair chain that work" aria-valuemin="0" aria-valuemax="4" aria-valuenow="${ok}"><i style="width:${Math.max(4, ok / 4 * 100)}%"></i></div>
+        <div class="meterrow"><span><b>${ok} of 4</b> links work</span><span>Tested ${esc(at)}</span></div>
+        <div class="metricstrip" style="grid-template-columns:repeat(auto-fit, minmax(170px, 1fr));margin-top:10px">${LINKS.map(([n, label, what]) => {
+          const r = res[n];
+          return `<div class="metric" title="${esc(r ? r.d : "not tested")}"><span class="name">${label}</span><strong class="${r ? TONE[r.st] : "faint"}">${r ? ICON[r.st] + " " + WORD[r.st] : "–"}</strong><small>${!r ? "not tested" : r.st === "PASS" ? `${what} · ${esc(r.d)}` : esc(r.d.replace(/^skipped, /, "").slice(0, 120))}</small></div>`;
+        }).join("")}</div>`);
     },
   },
 };
@@ -1398,13 +2012,15 @@ async function generate() {
     const job = await api("image", {prompt: f.prompt, negative: f.negative, size: f.size, steps: f.steps, cfg: f.cfg, count: f.count, seed: f.seed, free_vram: f.free});
     for (let missing = 0; ; ) {
       await sleep(1500);
-      const st = await api("image/status?id=" + job.id);
+      // one unanswered call is not the end of the render (ComfyUI is slow while it loads the checkpoint): it counts as
+      // "starting", as the server's own waiter (comfy_wait) counts it, and 20 of those in a row give up below
+      const st = await api("image/status?id=" + job.id).catch(() => ({done: false, state: "starting"}));
       missing = st.state === "starting" ? missing + 1 : 0;
       if (missing > 20 || secs() > 1800) throw new Error("ComfyUI no longer has this job (cancelled, or ComfyUI restarted).");
       showJob(`<p class="muted small">${st.done ? "Done" : esc(st.state)} · ${secs()} s · seed ${esc(job.seed)}</p>`);
       if (!st.done) continue;
       if (st.error) throw new Error(st.error);
-      showJob(`<p class="muted small">${secs()} s · seed ${esc(job.seed)}</p><div class="imgs">${st.files.map(n => `<img alt="${esc(f.prompt)}" data-js="zoom" data-name="${esc(n)}" src="/api/image/file?name=${encodeURIComponent(n)}&t=${T}">`).join("")}</div>`);
+      showJob(`<p class="muted small">${secs()} s · seed ${esc(job.seed)}</p><div class="imgs">${st.files.map(n => `<img alt="${esc(f.prompt)}" tabindex="0" role="button" data-js="zoom" data-name="${esc(n)}" src="/api/image/file?name=${encodeURIComponent(n)}&t=${T}">`).join("")}</div>`);
       if (page === "images") VIEWS.images.gallery();
       break;
     }
@@ -1433,9 +2049,9 @@ async function runTask() {
 }
 function modal(title, body, foot) {
   $("#mh").textContent = title; $("#mb").innerHTML = body; $("#mf").innerHTML = foot ?? btn("Close", {js: "close"});
-  $("#modal").classList.add("open");
+  openBox($("#modal"));  // a form that wants one of its boxes focused does that itself, after this
 }
-function closeModal() { stopMic(); $("#modal").classList.remove("open"); }
+function closeModal() { stopMic(); closeBox($("#modal")); }
 async function inspect(id) {
   modal(`Task ${id}`, '<p class="muted">Reading…</p>');
   try { $("#mb").innerHTML = `<pre class="box" style="max-height:60vh">${esc((await api("task?id=" + encodeURIComponent(id))).report)}</pre>`; }
@@ -1475,9 +2091,9 @@ function drawPalette() {
 }
 function palette() {
   if (!cache.projects.length) loadProjects().then(drawPalette).catch(() => {});
-  $("#pal").classList.add("open"); $("#palq").value = ""; palOn = 0; drawPalette(); $("#palq").focus();
+  openBox($("#pal"), $("#palq")); $("#palq").value = ""; palOn = 0; drawPalette();
 }
-function palPick(i) { const it = palItems[i]; $("#pal").classList.remove("open"); if (it && narrow()) fold(true, false); it?.run(); }
+function palPick(i) { const it = palItems[i]; closeBox($("#pal")); if (it && narrow()) fold(true, false); it?.run(); }
 $("#palq").addEventListener("input", () => { palOn = 0; drawPalette(); });
 $("#palq").addEventListener("keydown", e => {
   if (e.key === "ArrowDown" || e.key === "ArrowUp") { e.preventDefault(); palOn = (palOn + (e.key === "ArrowDown" ? 1 : -1) + palItems.length) % Math.max(palItems.length, 1); drawPalette(); }
@@ -1493,6 +2109,11 @@ function fold(on, remember = true) {
   if (remember) try { localStorage.setItem("folded", folded ? "1" : ""); } catch {}
 }
 const JS = {
+  cliprate: async d => {  // Keep / Drop on an AI highlights clip: the note says why, and the next picks learn from it
+    const note = prompt(d.verdict === "keep" ? "Keep: what makes it work? (optional, helps the AI learn your humor)" : "Drop: what's wrong with it? (optional)", "");
+    if (note === null) return;  // Cancel: nothing marked
+    if (await act({do: "clip.rate", run: d.run, file: d.file, verdict: d.verdict, note})) VIEWS.video.render();
+  },
   startmode: d => { JS.pickwhere({v: d.v, l: {auto: 'Auto', team: 'Local team', gemini: 'Gemini', improve: 'Improve HyperDesk'}[d.v]}); ask.placeholder = d.v === 'improve' ? 'Describe what you want to change in HyperDesk…' : 'What would you like done?'; },
   geminisave: async () => { if (await act({do: 'gemini.save', model: $('#geminimodel').value, key: $('#geminikey').value})) { $('#geminikey').value = ''; toast('Saved. Choose Gemini in the message box.'); } },
   fold: () => fold(), new: newConversation, palette, send: () => send(), status: (d, el) => statusMenu(el), wheremenu: (d, el) => whereMenu(el),
@@ -1501,14 +2122,14 @@ const JS = {
   fullscreen: () => document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen(),
   openthread: d => openThread(d.id),
   delthread: async d => { if (!confirm("Delete this conversation? Its entries and any files dropped into it go; pictures, repos and your own files stay.")) return; if (await act({do: "thread.delete", id: d.id}, true)) { if (d.id === thread) newConversation(); else loadThreads(); } },
-  example: d => send(d.q), mic: toggleMic, close: closeModal,
+  mic: toggleMic, close: closeModal,
   jobcancel: d => act({do: "job.cancel", id: d.id}, true).then(() => loadThread()),
   again: d => act({do: "job.again", id: d.id, thread, prefer: d.prefer}, true).then(() => loadThread(true)),
   copy: d => navigator.clipboard.writeText(jobs.find(j => j.id === d.id)?.output || "").then(() => toast("Copied")),
   copytext: d => navigator.clipboard.writeText(d.text).then(() => toast("Copied")),
   inspect: d => inspect(d.id), task: d => newTask("", d.repo), taskrun: runTask,
   zoom: d => modal(d.name, `<img alt="" style="max-width:100%;border-radius:4px;display:block" src="/api/image/file?name=${encodeURIComponent(d.name)}&t=${T}">`, `${btn("Open folder", {do: "folder.open", name: "images"}, "btn quiet")}${btn("Close", {js: "close"})}`),
-  approve: d => { $("#approve").classList.remove("open"); act({do: "approval", id: d.id, allow: d.allow === "yes"}); },
+  approve: d => { closeBox($("#approve")); act({do: "approval", id: d.id, allow: d.allow === "yes"}); },
   showapproval: () => { shownApproval = ""; renderApproval(); },
   pfilter: d => { VIEWS.projects.filter = d.f; VIEWS.projects.render(); },
   prefresh: async () => { await loadProjects(true).catch(e => toast(e.message, true)); VIEWS.projects.list(); },
@@ -1522,15 +2143,24 @@ const JS = {
   vpick: async () => {
     const r = await api("pick", {kind: "files"}).catch(e => (toast(e.message, true), null));
     if (r?.refused.length) toast("That file is off limits", true);
+    // Windows' dialog lets several be picked, and the rest used to be dropped without a word
+    if (r?.paths.length > 1) toast(`One video per edit: using ${base(r.paths[0])}. Pick the others one at a time.`, true);
     if (r?.paths[0]) { VIEWS.video.form.path = r.paths[0]; $("#vpath").textContent = r.paths[0]; VIEWS.video.fields(); }
   },
   tpick: () => $("#tfile")?.click(),
   atoggle: async d => { if (await act({do: "analytics.toggle", on: d.on})) VIEWS.analytics.render(); },
   smtoggle: async d => { if (await act({do: "sites.toggle", on: d.on})) VIEWS.sites.render(); },
+  finrefresh: () => { toast("Checking for new renders…"); VIEWS.finals.render(); },
+  theme: d => { lookSet({theme: d.id}); VIEWS.system.look(); },
+  lookopt: d => { lookSet({[d.k]: d.v}); VIEWS.system.look(); },
+  finseen: d => { try { localStorage.setItem("finseen", d.at); } catch {} VIEWS.finals.render(); },
+  paidtoggle: async () => { if (paidApi && await act({do: "paid.toggle", on: paidApi.on ? 0 : 1})) drawPaid(); },
+  smpick: el => { const v = VIEWS.sites; v.site = el.dataset.site; v.form.note = ""; v.jump = true; try { localStorage.setItem("smsite", v.site); } catch {} v.render(); },
+  smreport: () => act({do: "sites.report", site: VIEWS.sites.site, days: $("#smdays").value, note: $("#smnote").value}),
   smadd: async () => {
     const url = $("#smurl").value.trim();
     if (!url) return toast("Type a website address first", true);
-    if (await act({do: "sites.add", url, name: $("#smname").value})) VIEWS.sites.render();
+    if (await act({do: "sites.add", url, name: $("#smname").value})) { Object.assign(VIEWS.sites.form, {url: "", name: ""}); VIEWS.sites.render(); }
   },
   atab: d => VIEWS.analytics.pick(d.tab),
   aframetop: () => VIEWS.analytics.pick("videos", 0),
@@ -1542,7 +2172,19 @@ const JS = {
     const f = VIEWS.video.form;
     f.seconds = +$("#vsec").value || 59; f.fresh = $("#vfresh").checked; f.directions = $("#vdir").value;
     if (!f.path) return toast("Pick a video first", true);
-    if (await act({do: "video.edit", path: f.path, cut: f.cut, for: f.for, frame: f.frame, directions: f.cut === "clean" ? f.directions : "", seconds: String(f.seconds), fresh: f.fresh})) VIEWS.video.render();
+    const claude = f.cut === "highlights" && f.for !== "youtube" && f.claude && !hides("claudeapi");  // Claude picks the clips' moments: one paid run
+    if (await act({do: "video.edit", path: f.path, cut: f.cut, for: f.for, frame: f.frame, directions: f.cut === "clean" ? f.directions : "", seconds: String(f.seconds), fresh: f.fresh, ...(claude ? {claude: true} : {})})) VIEWS.video.render();
+  },
+  vcard: async d => {  // a drone card: Plan first (prints what would go where), then Sort it
+    const path = $("#vcardpath").value.trim(); VIEWS.video.card = path;
+    if (!path) return toast("Type the card's folder first, like E:\\DCIM.", true);
+    if (d.v === "card.sort" && !confirm(`Sort ${path} into the Drone folder by date? Nothing is deleted or written over.`)) return;
+    if (await act({do: d.v, path})) VIEWS.video.render();
+  },
+  vaudio: async () => {  // one post's audio through yt-dlp, into workspace\audio
+    const url = $("#vaudiourl").value.trim();
+    if (!url) return toast("Paste a link first.", true);
+    if (await act({do: "audio.get", url})) VIEWS.video.render();
   },
   attachmenu: (d, el) => attachMenu(el), pick: d => pickFiles(d.k), pickopen: d => pickOpen(d.tool),
   unattach: d => { attached = attached.filter(p => p !== d.p); renderAtt(); ask.focus(); },
@@ -1566,6 +2208,110 @@ const JS = {
   },
   freekey: async () => { if (await act({do: "free.key", key: $("#freekey").value})) $("#freekey").value = ""; },
   kdel: async d => { if (confirm(`Delete ${d.name}?`) && await act({do: "knowledge.delete", kind: d.kind, name: d.name})) VIEWS.knowledge.refresh(); },
+  qrefresh: () => VIEWS.pricing.render(true),
+  qbrand: d => {  // each price list has its own rates and job: the one on screen is saved and kept first
+    const v = VIEWS.pricing;
+    if (d.v === v.brand) return;
+    clearTimeout(v.t); v.send(); v.seq++;  // its answer belongs to the page being left
+    v.jobs[v.brand] = v.state;
+    v.brand = d.v; v.state = v.jobs[d.v] ?? null; v.r = null;
+    show(head("Create / Quotes", "Pricing", "&nbsp;", v.switcher()) + '<p class="muted" id="pwait">Reading the rates…</p>');  // #pwait: as in openPage
+    return v.render();
+  },
+  qfeed: async () => {
+    const v = VIEWS.pricing, brand = v.brand, r = await api("pricing/feed", {url: $("#qfeed").value.trim(), brand}).catch(e => (toast(e.message, true), null));
+    if (!r || page !== "pricing" || brand !== v.brand) return;
+    v.use(r); v.draw(); v.send();
+    toast(r.source.kind === "live" ? `Connected: these are ${r.brand.whose} Sheet's rates now` : "Saved, but the Sheet couldn't be read yet: the note at the top says why", r.source.kind !== "live");
+  },
+  qrush: d => {
+    VIEWS.pricing.state.rush = d.v;
+    document.querySelectorAll('[data-js="qrush"]').forEach(b => { b.classList.toggle("on", b.dataset.v === d.v); b.setAttribute("aria-pressed", String(b.dataset.v === d.v)); });
+    VIEWS.pricing.edited();
+  },
+  qdraft: async (d, el) => {  // the description, laid out as a job by `fast` on this PC: lines replaced, blank fields kept
+    const v = VIEWS.pricing, brand = v.brand, text = $("#qsay").value.trim(), was = el.textContent;
+    if (!text) return toast(d.revise ? "Say or type what to change first." : "Say or type what the job is first.", true);
+    el.textContent = d.claude ? "Asking Claude…" : d.revise ? "Revising…" : "Drafting…"; el.disabled = true;
+    // claude: the same draft from the Claude API (one paid request) instead of `fast` on this PC
+    const r = await api("pricing/draft", {text, brand, current: d.revise ? v.state : null, claude: !!d.claude}).catch(e => (toast(e.message, true), null));
+    if (d.claude) drawPaid();
+    el.textContent = was; el.disabled = false;
+    if (!r || page !== "pricing" || brand !== v.brand) return;
+    const s = v.state, g = r.state;
+    // a draft fills only what the model gave: a blank, a 0, "None" or an unticked box keeps what Ben had (false was missing
+    // until 2026-11-11, so a draft unticked Business or ad use). A revise returns the whole quote, so "no rush now" or
+    // "it's local" must land too
+    for (const k of ["client", "job", "rush", "miles", "commercial", "flatHours"]) if (g[k] !== "" && (d.revise || (g[k] !== 0 && g[k] !== "None" && g[k] !== false))) s[k] = g[k];
+    // the box is the one record of what Ben said: typing and dictation already keep it in the job, so adding it to the
+    // job's copy doubled the description on every Revise
+    s.lines = g.lines; s.say = text; s.example = false;
+    v.draw(); v.send();
+    const by = typeof r.usd === "number" ? ` by Claude ($${r.usd.toFixed(3)})` : "";
+    toast(r.left.length ? `Drafted${by}. Not on the card, left out: ${r.left.join(", ")}` : g.lines.length ? `Drafted${by}: check every line and the hours` : "Nothing on the card fits that. Add lines by hand.", !g.lines.length);
+  },
+  qdel: d => { const v = VIEWS.pricing; v.state.lines = v.state.lines.filter(l => l.id !== +d.id); v.redraw(); v.edited(); },
+  // the finder (10 to 60 s the first time for map tiles, cached after). Always the whole list for the settings on
+  // screen: the server leaves out the job's dropped spots, so the answer replaces the list and its one map shows all of it
+  qloc: async () => {
+    const v = VIEWS.pricing, L = v.state.locations ??= v.noloc(), n = v.finding = (v.finds = (v.finds || 0) + 1);
+    clearTimeout(v.lt);  // a change still waiting for its own find is covered by this one
+    v.locDraw();
+    const r = await api("pricing/locations", L).catch(e => (toast(e.message, true), null));
+    if (n !== v.finds) return;  // a newer ask is out (a second spot dropped meanwhile): its answer is the one that counts
+    v.finding = 0;
+    if (r) {
+      // sun times stay only under the date they were worked out for: the date box may have changed while the finder ran
+      L.picks = !L.date || L.date === r.date ? r.picks : r.picks.map(p => ({...p, sun: null}));
+      L.date = L.date || r.date; v.mapHtml = `<img src="${r.map}" alt="Map of the shoot spots" style="width:100%;margin-top:10px;border:1px solid var(--line)">`;
+    }
+    if (page !== "pricing" || !v.state) return;
+    v.locDraw();  // also for a job cleared meanwhile: its button must leave "Finding…"
+    if (r && v.state.locations === L) { if ($("#ql-date")) $("#ql-date").value = L.date; v.edited(); }  // the date the finder chose for a blank box
+  },
+  qlocdrop: d => {  // cross one spot off for this job: the next best takes its place
+    const L = VIEWS.pricing.state.locations;
+    L.picks = L.picks.filter(p => p.id !== d.id); L.dropped = [...new Set([...(L.dropped || []), d.id])];
+    return JS.qloc();
+  },
+  qlocback: () => { VIEWS.pricing.state.locations.dropped = []; return JS.qloc(); },
+  qpdf: async (d, el) => {  // the PDF (with the map and spot cards when the job has spots): Playwright, 20 to 90 s; opens when done
+    const v = VIEWS.pricing, done = m => { el.textContent = m; setTimeout(() => { el.textContent = "PDF quote"; }, 3000); };
+    clearTimeout(v.t); await v.send();
+    if (!$("#qtext").value) return toast("This job isn't priced: the note above Copy says why.", true);
+    el.textContent = "Making the PDF…"; el.disabled = true;
+    await v.keep("pdf");  // numbered first, so the PDF carries the number the list has
+    const r = await api("pricing/pdf", {...v.state, brand: v.brand}).catch(e => (toast(e.message, true), null));
+    el.disabled = false;
+    if (!r) return done("PDF quote");
+    done("Opened"); toast(r.pdf ? `PDF saved: ${r.pdf}. ${r.filed ? "Copy filed: " + r.filed : r.note || ""}` : "PDF made");
+  },
+  qstatus: async d => {  // where a saved quote stands: sent, accepted, paid, lost (Home stops nudging once it isn't sent)
+    if (await api("pricing/status", {number: d.n, status: d.v}).catch(e => (toast(e.message, true), null))) VIEWS.pricing.saved();
+  },
+  qopen: async d => {  // a saved quote back on the page as it was sent. It takes the place of that list's job in progress
+    const v = VIEWS.pricing, s = v.state;  // (one per list), so a job with lines that was never copied or printed is asked about
+    if (s?.lines?.length && !s.example && s.quote !== d.n && !confirm(`Open ${d.n}? It replaces the job in progress; Copy or PDF it first to keep it in Saved quotes.`)) return;
+    const r = await api("pricing/open", {number: d.n}).catch(e => (toast(e.message, true), null));
+    if (!r || page !== "pricing") return;
+    const {brand, ...job} = r.job;
+    if (brand && brand !== v.brand) { const going = JS.qbrand({v: brand}); v.state = job; return going; }  // render keeps it
+    clearTimeout(v.t); v.state = job; v.draw(); v.send();
+  },
+  qclear: (d, el) => {  // a second click within 3 s clears: one stray click never loses a job
+    const v = VIEWS.pricing;
+    if (Date.now() - v.armed > 3000) { v.armed = Date.now(); el.textContent = "Click again to clear"; setTimeout(() => { el.textContent = "Clear job"; }, 3000); return; }
+    v.armed = 0; v.state = v.empty(); v.draw(); v.send();
+  },
+  qcopy: async (d, el) => {  // priced again first: the copy is never older than the fields on screen
+    const v = VIEWS.pricing, done = m => { el.textContent = m; setTimeout(() => { el.textContent = "Copy customer quote"; }, 2000); };
+    clearTimeout(v.t); await v.send();
+    if (!$("#qtext").value) return toast("This job isn't priced: the note above Copy says why.", true);
+    const kept = await v.keep("copied");  // its text carries the quote number
+    if (kept?.text) $("#qtext").value = kept.text;
+    try { await navigator.clipboard.writeText($("#qtext").value); done(kept ? `Copied as ${kept.number}` : "Copied"); }
+    catch { $("#qprev").open = true; $("#qtext").focus(); $("#qtext").select(); done("Selected: press Ctrl+C"); }  // no clipboard: select it for Ben
+  },
 };
 document.addEventListener("click", e => {
   const el = e.target.closest("[data-page], [data-do], [data-js]");
@@ -1576,19 +2322,27 @@ document.addEventListener("click", e => {
   // a narrow window's sidebar lies over the page: going anywhere closes it (not remembered for a wide window)
   if ((el.dataset.page !== undefined || ["new", "openthread", "palette"].includes(el.dataset.js)) && narrow()) fold(true, false);
   if (el.dataset.page === "analytics" && el.dataset.tab) VIEWS.analytics.tab = el.dataset.tab;
+  if (el.dataset.page === "sites") Object.assign(VIEWS.sites, el.dataset.site ? {site: el.dataset.site, jump: true} : {jump: false});
   if (el.dataset.page !== undefined) return el.dataset.page in TOOLS && !hides(el.dataset.page) ? openPage(el.dataset.page) : null;  // a digest line can name a page the lite build hides
   let run;
   if (el.dataset.js) run = JS[el.dataset.js](el.dataset, el);
   else { const {confirm: q, ...payload} = el.dataset; if (!q || confirm(q)) run = act(payload); }
-  if (run?.finally) { el._busy = true; run.finally(() => { el._busy = false; }).catch(() => {}); }
+  // a handler that fails used to end here unseen: its error goes to the error log (report), like any other in the page
+  if (run?.finally) { el._busy = true; run.finally(() => { el._busy = false; }).catch(report); }
 });
-// on the press, not the click: a text selection dragged out of the dialog ends on the backdrop and must not close it
-for (const id of ["#pal", "#modal"]) $(id).addEventListener("mousedown", e => { if (e.target.id === id.slice(1)) $(id).classList.remove("open"); });
+document.addEventListener("input", e => { if (page === "pricing") VIEWS.pricing.input(e.target); });
+// on the press, not the click: a text selection dragged out of the dialog ends on the backdrop and must not close it.
+// preventDefault: the press would otherwise drop the focus closeBox has just handed back
+for (const id of ["#pal", "#modal"]) $(id).addEventListener("mousedown", e => { if (e.target.id === id.slice(1)) { e.preventDefault(); closeBox($(id)); } });
 document.addEventListener("keydown", e => {
   const k = e.key.toLowerCase();
   if (e.ctrlKey && k === "k") { e.preventDefault(); palette(); }
   else if (e.ctrlKey && e.shiftKey && k === "o") { e.preventDefault(); newConversation(); }
-  else if (e.key === "Escape") { closeMenu(); $("#pal").classList.remove("open"); if ($("#modal").classList.contains("open")) closeModal(); }  // closeModal stops the mic: only for a dialog
+  else if (e.key === "Enter" && e.target.dataset?.ql) $("#qadd")?.focus();  // Pricing: Enter on a line's qty or rate goes back to Add a task
+  // the three things to click that are not buttons (a task's row, a picture, a link in an answer) are in the Tab order
+  // (tabindex) and take Enter or Space here; a real button does that by itself
+  else if ((e.key === "Enter" || e.key === " ") && e.target.matches?.("tr[data-js], img[data-js], a[data-do]")) { e.preventDefault(); e.target.click(); }
+  else if (e.key === "Escape") { closeMenu(); closeBox($("#pal")); if ($("#modal").classList.contains("open")) closeModal(); }  // closeModal stops the mic: only for a dialog
 });
 addEventListener("resize", closeMenu);
 addEventListener("message", e => {  // the sandboxed website dashboard: its height, its theme pick (it has no storage of its own), a tab click
@@ -1612,8 +2366,24 @@ try { if (localStorage.getItem("folded")) fold(true); } catch {}
 newConversation();
 poll();
 setInterval(poll, 4000);
+// Paid API: calls billed to Ben's own API keys (the lead finder's Claude look-ups, Gemini direct). The pill is the
+// switch; it says what this month cost and lights up while a look-up is out. Sign-ins, free and local are never paid API.
+let paidApi = null;
+async function drawPaid() {
+  const r = await api("paid").catch(() => null), b = $("#paidstate");
+  if (!r || !b || !Array.isArray(r.keys) || !Array.isArray(r.batches)) return;  // not the answer: the pill stays as it was
+  paidApi = r;
+  b.hidden = !r.keys.length;  // no key saved: nothing could bill
+  b.textContent = `Paid API · ${r.on ? "on" : "off"}${r.usd ? ` · $${r.usd.toFixed(2)} this month` : ""}${r.claude ? ` · ${r.claude} Claude API` : ""}${r.gemini ? ` · ${r.gemini} Gemini` : ""}${r.out ? " · in use now" : ""}`;
+  b.setAttribute("aria-checked", String(r.on));
+  b.style.color = r.out ? "var(--warn)" : r.on ? "var(--accent)" : "";
+  b.title = `${r.on ? "On: these may bill your own API keys" : "Off: nothing bills your API keys"}. Keys saved: ${r.keys.join(", ") || "none"}. Click to switch ${r.on ? "off" : "on"}. Claude and Codex sign-ins, the free tier and local models are not paid API. Details: Activity.`;
+}
+drawPaid();
+setInterval(drawPaid, 60000);
 </script>
 <script src="/assets/studio.js"></script>
 <script src="/assets/local-access.js"></script>
+<script src="/assets/claude.js"></script>
 </body>
 </html>

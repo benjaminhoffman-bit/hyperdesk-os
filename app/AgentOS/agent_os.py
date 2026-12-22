@@ -9,6 +9,7 @@ if sys.version_info < (3, 12):
     sys.exit("Agent OS needs Python 3.12 or newer.")
 
 import argparse
+import ast
 import collections
 import contextlib
 import csv
@@ -16,6 +17,7 @@ import ctypes
 import datetime
 import functools
 import hashlib
+import importlib.util
 import io
 import ipaddress
 import json
@@ -30,6 +32,7 @@ import tempfile
 import threading
 import time
 import tomllib
+import traceback
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -113,9 +116,10 @@ def run_tree(args: list[str], timeout: float, input: str | None = None, stop=Non
         except subprocess.TimeoutExpired:
             kill_tree(p.pid)
             p.kill()
+            out = err = None
             with contextlib.suppress(subprocess.TimeoutExpired):
-                p.communicate(timeout=30)
-            raise
+                out, err = p.communicate(timeout=30)  # what it printed before the kill: the only record of a hung run
+            raise subprocess.TimeoutExpired(args, timeout, out, err)
     return subprocess.CompletedProcess(args, p.returncode, out, err)
 
 
@@ -125,7 +129,11 @@ def run(cmd: list[str], timeout: float = 20, cwd: Path | None = None) -> tuple[i
     if not exe:
         return 127, ""
     try:
-        p = run_tree([exe, *cmd[1:]], timeout, cwd=cwd, text=True, errors="replace")
+        # UTF-8, not the locale codec (cp1252 here): git, Graphify, npm, uv and winget write UTF-8, and until 2026-11-11
+        # a curly quote in a diff reached the implementer and the reviewer as three wrong characters. No caller needs
+        # the locale: tasklist, netstat, schtasks and nvidia-smi are parsed for ASCII only (image names, ports, pids,
+        # dates), and their other characters come in the console's OEM codepage, which cp1252 never read right either.
+        p = run_tree([exe, *cmd[1:]], timeout, cwd=cwd, text=True, encoding="utf-8", errors="replace")
     except (subprocess.TimeoutExpired, OSError) as e:
         return 124, str(e)
     return p.returncode, (p.stdout.strip() or p.stderr.strip())
@@ -133,6 +141,17 @@ def run(cmd: list[str], timeout: float = 20, cwd: Path | None = None) -> tuple[i
 
 def first_line(text: str) -> str:
     return text.splitlines()[0] if text else ""
+
+
+def write_atomic(path: Path, text: str, encoding: str = "utf-8") -> None:
+    """Write the whole file or leave the old one: a kill mid-write (Stop AI.bat, a shutdown) would leave half a file
+    for the next reader. The text goes to a temp file beside the target, which then takes its place. Makes the folder."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    # ponytail: one temp name per target, so a kill leaves at most one stray file and the next write clears it;
+    # two writers of the same file in the same instant can clash, and the loser raises
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(text, encoding=encoding)
+    os.replace(tmp, path)
 
 
 def get_json(url: str, timeout: float = 3):
@@ -154,7 +173,10 @@ def game_running(cfg: dict, names: list[str] | None = None) -> str:
 
 # Adapters: one function per tier. Each returns {ok, data, seconds, usage, error} and never raises.
 
-PAID_KEYS = ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "OPENAI_API_KEY", "CODEX_API_KEY")
+# Stripped from every agent CLI and test run. The two Google names (2026-11-11): opencode or a test that found one
+# would bill Ben's Google project; HyperDesk's own Gemini call reads state\gemini.key, never the environment.
+PAID_KEYS = ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "OPENAI_API_KEY", "CODEX_API_KEY", "GEMINI_API_KEY",
+             "GOOGLE_API_KEY")
 
 
 def result(start: float, data=None, usage: dict | None = None, error: str = "", session: str = "") -> dict:
@@ -163,11 +185,40 @@ def result(start: float, data=None, usage: dict | None = None, error: str = "", 
             "error": error, "session": session}
 
 
+_CTX: dict[str, int] = {}
+
+
+def model_ctx(cfg: dict, alias: str) -> int:
+    """An Ollama alias's context window in tokens (its Modelfile's num_ctx), or 0 when Ollama does not say."""
+    if alias not in _CTX:
+        request = urllib.request.Request(cfg["ollama"]["url"] + "/api/show", data=json.dumps({"model": alias}).encode(),
+                                         headers={"Content-Type": "application/json"})
+        try:
+            with _NO_PROXY.open(request, timeout=10) as r:
+                m = re.search(r"num_ctx\s+(\d+)", str(json.load(r).get("parameters") or ""))
+        except (OSError, ValueError, AttributeError):
+            return 0  # not cached: Ollama may just be starting
+        _CTX[alias] = int(m.group(1)) if m else 0
+    return _CTX[alias]
+
+
+def fit(prompt: str, ctx: int, reserve: int) -> str:
+    """`prompt` cut in the middle to fit `ctx` tokens less `reserve` (the reply, schema, template), so a long one is
+    answered instead of refused (Ollama 0.40 answers 400 past the window); the instructions at both ends stay."""
+    room = (ctx - reserve) * 3  # ponytail: 3 chars a token holds for English and code; tokenize exactly if it cuts short
+    if ctx <= reserve or len(prompt) <= room:
+        return prompt
+    half = room // 2 - 100
+    return (f"{prompt[:half]}\n\n[... {len(prompt) - 2 * half} characters cut here to fit this model's {ctx}-token "
+            f"window ...]\n\n{prompt[-half:]}")
+
+
 def ask_local(cfg: dict, alias: str, prompt: str, schema: dict | None = None, tools: list | None = None,
               keep_alive=None, timeout: float = 120, num_predict: int = 512) -> dict:
     """One chat turn against an Ollama alias. `schema` forces JSON of that shape; `tools` offers tool calls."""
     # num_predict: at temperature 0 a small model can loop forever inside a JSON string (measured on code and fast);
     # the cap turns a 120 s hang into a ~5 s invalid reply. HyperDesk's wrap-up raises it for its longer note.
+    prompt = fit(prompt, model_ctx(cfg, alias), num_predict + 1000)
     body = {"model": alias, "messages": [{"role": "user", "content": prompt}], "stream": False,
             "think": False, "options": {"temperature": 0, "num_predict": num_predict}}
     if schema:
@@ -241,8 +292,8 @@ def ask_agent(cmd: list[str], cwd: Path, stdin_text: str = "", timeout: float = 
     try:
         p = run_tree([exe, *cmd[1:]], timeout, stdin_text, stop=stop and (lambda: why.append(stop()) or why[-1]),
                      cwd=cwd, env=env, text=True, encoding="utf-8", errors="replace")
-    except subprocess.TimeoutExpired:
-        return 124, "", f"stopped: {why[-1]}" if why and why[-1] else f"timed out after {timeout:.0f}s"
+    except subprocess.TimeoutExpired as e:
+        return 124, e.output or "", f"stopped: {why[-1]}" if why and why[-1] else f"timed out after {timeout:.0f}s"
     except OSError as e:
         return 126, "", str(e)
     return p.returncode, p.stdout, p.stderr
@@ -388,18 +439,33 @@ def ask_opencode(cfg: dict, prompt: str, cwd: Path, timeout: float = 1200, sessi
         return result(start, error=f"opencode: free cloud tier unavailable ({why})")
     if model.startswith("ollama/") and (why := local_unavailable(cfg, LOCAL_AGENT_MIB)):
         return result(start, error=f"opencode: local tier unavailable ({why})")
-    env = {"OPENCODE_CONFIG": str(OPENCODE_CONFIG), "OPENCODE_DISABLE_AUTOUPDATE": "1"}
+    # Ben's global CLAUDE.md and ~80 Claude skills were 24K of qwen-agent's 32K window on every request: it compacted
+    # in a loop until it forgot the task (2026-11-12, measured 30,872 -> 6,814 tokens). CONFIG_CONTENT outranks the
+    # worktree's own opencode.json (the agent can edit it), so that file can never widen the permissions.
+    # (OPENCODE_DISABLE_PROJECT_CONFIG does that too, but then the worktree's own folders read as external: refused.)
+    env = {"OPENCODE_CONFIG": str(OPENCODE_CONFIG), "OPENCODE_DISABLE_AUTOUPDATE": "1",
+           "OPENCODE_DISABLE_CLAUDE_CODE_PROMPT": "1", "OPENCODE_DISABLE_CLAUDE_CODE_SKILLS": "1",
+           "OPENCODE_DISABLE_EXTERNAL_SKILLS": "1", "OPENCODE_CONFIG_CONTENT": json.dumps(
+               {"permission": json.loads(OPENCODE_CONFIG.read_text(encoding="utf-8"))["permission"]})}
     if FREE_KEY.is_file():
         env["AGENT_OS_FREE_KEY"] = FREE_KEY.read_text(encoding="utf-8").strip()  # opencode.json: {env:AGENT_OS_FREE_KEY}
     ask = (prompt + "\n\nWhen you are done, end your reply with one JSON object with these keys: " + ", ".join(
         AGENT_SCHEMA["required"]) + ' (verdict "done" or "blocked").') if not session else prompt
     # --title: with a title set, opencode never asks a small model to name the session (an unguarded local load)
+    # --dir: without it opencode took an inherited folder (Agent OS's own) over its own cwd, so in another repo's
+    # worktree every file it needed read as "external" and was refused (2026-11-13)
     code, out, err = ask_agent(["opencode", "run", "--format", "json", "-m", model, "--title", "agent-os",
+                                "--dir", str(cwd),
                                 *(["--session", session] if session else [])], cwd, ask, timeout, env,
                                stop=(lambda: (g := game_running(cfg)) and f"game running: {g}")
                                if model.startswith("ollama/") else None)
     if model.startswith("ollama/"):
         ollama_unload(cfg, model.removeprefix("ollama/"))
+    # a plugin in .opencode\ runs as code in the next run here (the repair round): the agent may never write one
+    if re.search(r"(?m)^...(?:.*/)?(?:\.opencode/|opencode\.jsonc?$)", run(["git", "-C", str(cwd), "status",
+                                                                          "--porcelain"])[1]):
+        return result(start, error="opencode: the agent changed opencode's own config (opencode.json or .opencode\\); "
+                                   "refused")
     texts, tokens, sid = [], {"in": 0, "out": 0}, ""
     for line in out.splitlines():
         with contextlib.suppress(ValueError, AttributeError, TypeError):
@@ -443,6 +509,9 @@ BROWSER_NEVER = ("browser_evaluate", "browser_run_code_unsafe", "browser_file_up
                  "browser_emulate_media", "browser_resize", "browser_take_screenshot")
 
 
+NAT64 = ipaddress.ip_network("64:ff9b::/96")
+
+
 def public_address(host: str, port: int):
     """Where to connect for host:port if every address the host resolves to is on the public internet, else None.
     Connecting to exactly the address that was checked means a second DNS answer cannot point it at this PC."""
@@ -451,7 +520,9 @@ def public_address(host: str, port: int):
         return None
     try:
         found = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
-        if found and all(ipaddress.ip_address(a[4][0].split("%")[0]).is_global for a in found):
+        ips = [ipaddress.ip_address(a[4][0].split("%")[0]) for a in found]
+        # multicast counts as global to Python; 64:ff9b::/96 (NAT64) can wrap a private IPv4 address
+        if ips and all(i.is_global and not i.is_multicast and i not in NAT64 for i in ips):
             return found[0][4][:2]
     except (OSError, ValueError, UnicodeError):
         pass
@@ -576,11 +647,52 @@ STOPWORDS = frozenset(
     "wrong fixed".split())
 
 
+# One frame of a logged stack: a Python traceback's, or the page's own as HyperDesk's /api/clienterror rewrites its
+# address ("at renderStatus (hyperdesk.html:508:13)", "assets/studio.js:12:5"). The page's is searched for anywhere
+# in a line, so its name parts are bounded: open-ended, the search took 0.02 s on one 3,000-character word and 0.22 s
+# on one of 10,000 (measured 2026-11-11), and an error message can quote far more than that.
+FRAME = re.compile(r'\s*File "(.+)", line (\d+)(?:, in (.+))?')
+PAGE_FRAME = re.compile(r"(?:([^\s()]{1,80}) \()?(hyperdesk\.html|assets/[\w.-]{1,80}\.js):(\d+):\d+")
+
+
+def repo_frame(line: str) -> str:
+    """'file:line in function' if a logged stack line names a file of this repo (its path from the repo's top), else
+    '': the standard library, an installed package and "<frozen codecs>" hold no code a task here can change."""
+    if m := FRAME.match(line):
+        name, n, fn = m.groups()
+        if not Path(name).is_relative_to(ROOT):
+            return ""
+        name = Path(name).relative_to(ROOT).as_posix()
+    elif m := PAGE_FRAME.search(line):
+        fn, name, n = m.groups()
+    else:
+        return ""
+    return f"{name}:{n}" + (f" in {fn}" if fn else "")
+
+
 def search_terms(task: str) -> list[str]:
-    """Identifier-like words of the task, plus a 4-letter stem of long ones ('authentication' also gives 'auth')."""
-    words = [w for w in re.findall(r"[a-z_][a-z0-9_]{3,}", task.lower()) if w not in STOPWORDS]
+    """Identifier-like words of the task, plus a 4-letter stem of long ones ('authentication' also gives 'auth').
+    What names code outright goes first, so a sentence cannot use up the 12 slots: the file and function of each stack
+    frame the task quotes (this repo's before the standard library's, innermost first), then failing test ids. The
+    fixed text of a self-check task is skipped: it names no code, and "agent", "unit" and "test" match everywhere."""
+    for said in (SELF_FIX, OLD_FIX, FIX_IT, "Traceback (most recent call last):"):
+        task = task.replace(said, "")
+    frames, prose = [], []  # frames: (not ours, file, function)
+    for line in task.splitlines():
+        if m := FRAME.match(line):  # a Python traceback ends at its innermost frame; its path's folders name nothing
+            frames.insert(0, (not repo_frame(line), m[1], m[3] or ""))
+            continue
+        if m := PAGE_FRAME.search(line):  # the page's stack starts there
+            frames.append((False, m[2], m[1] or ""))
+        prose.append(line)
+    named = [x for _, file, fn in sorted(frames, key=lambda f: f[0]) if "<" not in file  # no "<frozen codecs>",
+             for x in (Path(file).stem, fn.rpartition(".")[2])
+             if "<" not in x and not x.startswith("__")]  # "<module>" or "__init__": they name no one place
+    named += [x for test in re.findall(r"^(?:FAIL|ERROR): (\w+) \((\w+)", task, re.M) for x in test]  # test, module
+    ident = lambda text: re.findall(r"[a-z_][a-z0-9_]{3,}", text.lower())  # noqa: E731
+    words = [w for w in ident("\n".join(prose)) if w not in STOPWORDS]
     # ponytail: prefix stemming; have the local model suggest terms if real tasks show this is too blunt.
-    return list(dict.fromkeys(words + [w[:4] for w in words if len(w) >= 7]))[:12]
+    return list(dict.fromkeys(ident(" ".join(named)) + words + [w[:4] for w in words if len(w) >= 7]))[:12]
 
 
 def test_command(repo: Path) -> list[str]:
@@ -592,13 +704,19 @@ def test_command(repo: Path) -> list[str]:
 
 def run_tests(repo: Path, cmd: list[str], timeout: float = 600) -> tuple[int, str]:
     """The repo's own tests: no paid keys, no .pyc litter. Returns (exit code, stdout and stderr interleaved)."""
-    env = {k: v for k, v in os.environ.items() if k not in PAID_KEYS} | {"PYTHONDONTWRITEBYTECODE": "1"}
+    # the child writes UTF-8 and is read as UTF-8: with the locale codec on both ends a test that printed an arrow
+    # crashed, and under HyperDesk (which sets PYTHONIOENCODING itself) the output came back garbled (2026-11-11)
+    env = {k: v for k, v in os.environ.items() if k not in PAID_KEYS} | {"PYTHONDONTWRITEBYTECODE": "1",
+                                                                         "PYTHONIOENCODING": "utf-8"}
     try:  # run_tree: a hung test's own children die with it, so the timeout holds
-        p = run_tree(cmd, timeout, cwd=repo, env=env, stderr=subprocess.STDOUT, text=True, errors="replace")
+        p = run_tree(cmd, timeout, cwd=repo, env=env, stderr=subprocess.STDOUT, text=True, encoding="utf-8",
+                     errors="replace")
     except subprocess.TimeoutExpired:
         return 124, f"tests timed out after {timeout:.0f}s"
     except OSError as e:
         return 127, str(e)
+    if p.returncode == 5 and cmd[1:3] == ["-m", "unittest"]:  # Python 3.12: no test ran. Nothing failed, so a repo
+        return 0, f"{p.stdout.strip()}\n(no tests ran: counted as passing)"  # without tests is not "tests fail"
     return p.returncode, p.stdout.strip()
 
 
@@ -626,14 +744,16 @@ def graph_facts(repo: Path, terms: list[str], budget: int) -> tuple[str, str]:
     return "\n".join(facts), f"graphify query {' '.join(terms)!r}, EXTRACTED edges only ({dropped} others dropped)"
 
 
-def build_context(repo: Path, task: str, test_cmd: list[str], budget: int = 4000) -> tuple[str, int]:
-    """Evidence for an agent prompt, each section citing its source. Returns (text, exit code of the tests)."""
+def build_context(repo: Path, task: str, test_cmd: list[str], budget: int = 4000,
+                  tests: tuple[int, str] | None = None) -> tuple[str, int]:
+    """Evidence for an agent prompt, each section citing its source. Returns (text, exit code of the tests).
+    tests: (exit code, output) of a run already made (run_task's baseline in the worktree), else they run here."""
     terms = search_terms(task)
 
     def git(*args: str) -> tuple[int, str]:
         return run(["git", "-C", str(repo), *args], timeout=60)
 
-    tests_code, tests_out = run_tests(repo, test_cmd)
+    tests_code, tests_out = tests or run_tests(repo, test_cmd)
     # Graph first: it hides graphify-out/ from git, so git status below stays clean.
     facts, graph_note = graph_facts(repo, terms, budget // 3) if terms else ("", "no search terms")
     state = []
@@ -805,7 +925,11 @@ def check_browser():
 
 
 def voice_python() -> str:
-    """Open WebUI's own Python, which already ships faster-whisper: local speech-to-text without another install."""
+    """Open WebUI's own Python, which already ships faster-whisper: local speech-to-text without another install.
+    A PC without Open WebUI uses the small venv silvades\\install.ps1 makes (state\\voice-venv, faster-whisper only)."""
+    own = ROOT / "state" / "voice-venv" / "Scripts" / "python.exe"
+    if own.is_file():
+        return str(own)
     code, out = run(["uv", "tool", "dir"], 30)
     exe = Path(out.strip()) / "open-webui" / "Scripts" / "python.exe" if code == 0 and out else None
     return str(exe) if exe and exe.is_file() else ""
@@ -831,8 +955,216 @@ def check_state_db(db: Path | None = None):
     except sqlite3.Error as e:
         result = str(e)
     if result != "ok":
-        return FAIL, f"integrity_check: {result}", f"Restore {db.name} from a copy, or move it aside to start a fresh ledger."
+        return (FAIL, f"integrity_check: {result}", 'Home Base, "Use the last good copy": it puts back the copy the daily '
+                f"update made and keeps the damaged {db.name} beside it.")
     return PASS, "integrity ok", ""
+
+
+def backup_ledger() -> str:
+    """Copy the ledger to state\\agent_os.backup.db, once per update run: it holds every conversation and had no copy
+    (2026-11-11). Only a ledger that passes its check is copied, through a temp name, so the copy is never a damaged
+    or half-written one. Returns '' when copied, else why not."""
+    db = ROOT / "state" / "agent_os.db"
+    if not db.exists():
+        return "no ledger yet"
+    if (check := check_state_db(db))[0] != PASS:
+        return check[1]
+    tmp = db.with_name("agent_os.backup.db.tmp")
+    try:
+        tmp.unlink(missing_ok=True)  # a killed run's: sqlite would otherwise open it as a database
+        with contextlib.closing(sqlite3.connect(db)) as src, contextlib.closing(sqlite3.connect(tmp)) as dst:
+            src.backup(dst)  # sqlite's own copy: consistent even while HyperDesk writes
+        os.replace(tmp, db.with_name("agent_os.backup.db"))
+    except (sqlite3.Error, OSError) as e:
+        return str(e)
+    return ""
+
+
+def restore_ledger() -> str:
+    """Home Base's "Use the last good copy": move a damaged ledger aside (renamed, never deleted) and put the daily
+    copy in its place. Returns what happened, for Ben."""
+    db = ROOT / "state" / "agent_os.db"
+    copy = db.with_name("agent_os.backup.db")
+    if db.exists() and check_state_db(db)[0] == PASS:
+        return "The ledger is not damaged. Nothing was changed."
+    if not copy.is_file() or check_state_db(copy)[0] != PASS:
+        return f"There is no good copy to use ({copy} is made by the daily update). Nothing was changed."
+    aside = db.with_name(f"agent_os.damaged-{time.strftime('%Y%m%d-%H%M%S')}.db")
+    kept = ""
+    try:
+        for tail in ("", "-journal", "-wal", "-shm"):  # its journal goes with it: sqlite would replay it into the copy
+            if (old := db.with_name(db.name + tail)).exists():
+                os.rename(old, aside.with_name(aside.name + tail))
+                kept = f" The damaged one is kept as {aside.name}."
+        shutil.copyfile(copy, db)
+    except OSError as e:
+        return f"The ledger could not be replaced ({e}). Close HyperDesk and try again.{kept}"
+    made = time.strftime("%Y-%m-%d %H:%M", time.localtime(copy.stat().st_mtime))
+    return f"The ledger is now the copy from {made}.{kept}"
+
+
+def opencode_version() -> str:
+    """What `opencode --version` prints ('' when it does not run): zero tokens."""
+    code, out = run(["opencode", "--version"], 60)
+    return first_line(out).strip() if code == 0 else ""
+
+
+def check_opencode():
+    if version := opencode_version():
+        return PASS, version, ""
+    return WARN, "opencode does not run: self-repair (Fix, Improve HyperDesk) cannot run without it", "agent-os install"
+
+
+def check_repair_models(cfg: dict):
+    """The two models a no-paid repair loads: opencode's implementer and the local reviewer."""
+    need = [LOCAL_AGENT.removeprefix("local:"), "code"]
+    try:
+        have = {m["name"].removesuffix(":latest") for m in get_json(cfg["ollama"]["url"] + "/api/tags")["models"]}
+    except (OSError, ValueError, KeyError, TypeError):
+        return PASS, "not checked: Ollama is not answering (see ollama)", ""
+    if missing := [m for m in need if m not in have]:
+        files = ROOT.parent / "modelfiles"
+        return (WARN, f"Ollama lacks {' and '.join(missing)}: a repair without paid AI cannot run on this PC",
+                "  then  ".join(f"ollama create {x} -f {files / f'{x}.Modelfile'}" for x in missing))
+    return PASS, f"{' and '.join(need)} are in Ollama", ""
+
+
+PIP_NAMES = {"PIL": "pillow"}  # ponytail: pip's name is the module's unless listed here; add a pair when one differs
+
+
+def helper_scripts(cfg: dict) -> list[Path]:
+    """The scripts HyperDesk starts under the console Python (hyperdesk.pyw and pricing.py: PY, the python.exe beside
+    the Python that runs this): the workspace tools that exist, and Ben's pricing helpers where pricing.py is."""
+    work = ROOT.parent / "workspace"
+    scripts = [p for p in (work / "site-monitor" / "sitemon.py", work / "lead-finder" / "leads.py",
+                           work / "silvades-analytics" / "sda.py") if p.is_file()]
+    if "share" not in cfg and (ROOT / "pricing.py").is_file():  # by name, as hyperdesk.pyw does: never shipped
+        scripts += getattr(importlib.import_module("pricing"), "HELPERS", ())
+    return scripts
+
+
+def missing_modules(script: Path, folders: tuple = ()) -> list[str]:
+    """Third-party modules the script imports that this Python cannot find. Not counted: the standard library, modules
+    beside the script or in `folders`, and an import inside a try that catches ImportError (the script copes)."""
+    tree = ast.parse(script.read_text(encoding="utf-8-sig", errors="replace"))
+    caught = lambda t: t is None or any(  # noqa: E731
+        getattr(n, "id", "") in ("ImportError", "ModuleNotFoundError", "Exception", "BaseException")
+        for n in (t.elts if isinstance(t, ast.Tuple) else [t]))
+    optional = {id(n) for t in ast.walk(tree) if isinstance(t, ast.Try) and any(caught(h.type) for h in t.handlers)
+                for part in t.body for n in ast.walk(part)}
+    names = []
+    for node in ast.walk(tree):
+        if id(node) in optional:
+            continue
+        if isinstance(node, ast.Import):
+            names += [x.name for x in node.names]
+        elif isinstance(node, ast.ImportFrom) and not node.level and node.module:
+            names.append(node.module)
+
+    def found(top: str) -> bool:
+        if top in sys.stdlib_module_names or any((d / f"{top}.py").exists() or (d / top).is_dir()
+                                                 for d in (script.parent, *folders)):
+            return True
+        try:  # the top-level name only: asking for a.b would import a, and nothing of theirs runs here
+            return importlib.util.find_spec(top) is not None
+        except ValueError:  # already loaded without a spec: it is there
+            return True
+    return [top for top in dict.fromkeys(n.split(".")[0] for n in names) if not found(top)]
+
+
+def check_helpers(cfg: dict):
+    """Pillow was missing for a spawned script from 2026-10-21 to 11-10 and nothing noticed: the script failed on a
+    click, in a child process. Looked up in this process, which is the same install the helpers run under.
+    ponytail: sitemon.py and leads.py put silvades-analytics on sys.path to import sda and sync, so a module in any
+    helper's folder counts as local; a script that adds some other folder would be reported wrongly."""
+    python, lacks = Path(sys.executable).with_name("python.exe"), {}
+    scripts = helper_scripts(cfg)
+    folders = tuple(dict.fromkeys(s.parent for s in scripts))
+    for script in scripts:
+        try:
+            if missing := missing_modules(script, folders):
+                lacks[script.name] = missing
+        except (OSError, SyntaxError) as e:  # a helper folder that moved, or a script that cannot start
+            return WARN, f"{script.name} cannot be read: {e}", "Put the script back where HyperDesk starts it."
+    if lacks:
+        packages = dict.fromkeys(PIP_NAMES.get(m, m) for mods in lacks.values() for m in mods)
+        return (WARN, "; ".join(f"{name} needs {', '.join(mods)}" for name, mods in lacks.items()),
+                f'"{python}" -m pip install {" ".join(packages)}   in a normal Windows terminal, not a Claude session '
+                "(an install made there lands in that app's private copy of AppData)")
+    return PASS, f"{len(scripts)} helper script(s): every package they import is installed", ""
+
+
+def check_source():
+    """A syntax error in hyperdesk.pyw makes its shortcut do nothing at all, with no message: Python compiles the whole
+    file before its first line (the crash hook) runs, and pythonw has nowhere to say so."""
+    files = sorted(p for kind in ("*.py", "*.pyw") for p in ROOT.glob(kind))
+    for p in files:
+        try:
+            compile(p.read_bytes(), p.name, "exec", dont_inherit=True)
+        except (SyntaxError, ValueError, OSError) as e:
+            return (FAIL, f"{p.name} line {getattr(e, 'lineno', None) or '?'}: {getattr(e, 'msg', None) or e}",
+                    "That file cannot start. Put back its last good version (Home Base: Undo last update).")
+    return PASS, f"{len(files)} Python files compile", ""
+
+
+def left_over(name: str) -> bool:
+    """ROOT/.git/<name> is over 15 minutes old: longer than a tested merge (92 s suite) or any commit takes."""
+    try:
+        return time.time() - (ROOT / ".git" / name).stat().st_mtime > 900
+    except OSError:
+        return False
+
+
+def check_git_state():
+    """An update that stopped halfway (a kill during Apply update's tested merge, or during a commit) leaves these
+    behind, and each one blocks every checkpoint, so Fix, Apply and Undo all refuse."""
+    git = ROOT / ".git"
+    if not git.is_dir():
+        return PASS, "no git folder here", ""
+
+    if left := [n for n in ("MERGE_HEAD", "REVERT_HEAD", "index.lock") if left_over(n)]:
+        return (FAIL, f"an update stopped halfway: {', '.join(left)} in .git, over 15 minutes old",
+                'System, Improve offers "Put it back". Until then Fix, Apply update and Undo refuse.')
+    return PASS, "no half-applied update", ""
+
+
+def check_daily_update():
+    log = ROOT / "logs" / "update.txt"
+    try:
+        with open(log, encoding="utf-8", errors="replace") as f:
+            at = re.search(r"\d{4}-\d{2}-\d{2}( \d{2}:\d{2})?", f.readline())
+        days = (datetime.date.today() - datetime.date.fromisoformat(at[0][:10])).days
+    except (OSError, TypeError, ValueError):
+        at = None
+    fix = f'The scheduled task "{UPDATE_TASK}" is not running: Task Scheduler says why. System, Update now runs one.'
+    if not at:
+        return WARN, "no update has been logged (logs\\update.txt)", fix
+    return (WARN, f"the last update ran {days} days ago ({at[0]})", fix) if days > 2 else (PASS, f"last run {at[0]}", "")
+
+
+def check_self_repair():
+    """What the last Test self-repair (smoke --no-paid) proved about the no-paid chain. No call is made here."""
+    fix = "System, Test self-repair (the free tier and this PC only: no Claude or Codex call)"
+    try:
+        last = json.loads((ROOT / "state" / "selfrepair.json").read_text(encoding="utf-8"))
+        at, tested, steps = str(last["at"]), str(last["opencode"]), dict(last["steps"])
+    except (OSError, ValueError, KeyError, TypeError):
+        return WARN, "never tested", fix
+    if bad := [f"{name} {text}" for name, text in steps.items() if not str(text).startswith(PASS)]:
+        if any("VRAM free" in b for b in bad):  # the local step skipped: the cure is free memory, not another click
+            fix = "Close apps that use the GPU (DaVinci Resolve, Bambu Studio, a game), then " + fix
+        return WARN, f"tested {at}: {'; '.join(bad)}"[:400], fix
+    if (now_ := opencode_version()) != tested:  # an update kept without its headless check shows here
+        return WARN, f"tested {at} with opencode {tested or '?'}; {now_ or 'none'} is installed now", fix
+    return PASS, f"all four steps passed {at} (opencode {tested})", ""
+
+
+def desk_port() -> int:
+    """HyperDesk's port: 8765, or the free one it took instead (its state file names it)."""
+    try:
+        return int(json.loads((ROOT / "state" / "hyperdesk.json").read_text(encoding="utf-8"))["port"])
+    except (OSError, ValueError, KeyError, TypeError):
+        return 8765
 
 
 def doctor_checks(cfg: dict) -> list[tuple[str, str, str, str]]:
@@ -856,11 +1188,20 @@ def doctor_checks(cfg: dict) -> list[tuple[str, str, str, str]]:
         ("free", lambda: (WARN, why, "Optional: config.toml [free], then Apps & APIs in HyperDesk.") if (
             why := free_unavailable(cfg)) else (PASS, f"{cfg['free']['model']} at {cfg['free']['url']}", "")),
         ("state-db", check_state_db),
-        ("desk-bind", lambda: check_bind(8765, "Close HyperDesk and send logs\\doctor.txt to Claude: it must bind 127.0.0.1.")),
+        ("desk-bind", lambda: check_bind(desk_port(), "Close HyperDesk and send logs\\doctor.txt to Claude: it must bind 127.0.0.1.")),
+        # 2026-11-11: what self-repair without paid AI and the daily work depend on, none of it checked until now
+        ("opencode", check_opencode),
+        ("repair-models", lambda: check_repair_models(cfg)),
+        ("helpers", lambda: check_helpers(cfg)),
+        ("source", check_source),
+        ("git-state", check_git_state),
+        ("daily-update", check_daily_update),
+        ("self-repair", check_self_repair),
     ]
     if "share" in cfg:  # a friend's PC has no git, cloud agents, OmniRoute, Ben's bin or Open WebUI: these only alarm
         checks = [c for c in checks if c[0] not in {"git", "omni-bind", "game-guard", "claude", "codex", "api-keys",
-                                                   "graphify", "browser", "voice", "free"}]
+                                                   "graphify", "browser", "voice", "free", "opencode", "repair-models",
+                                                   "helpers", "daily-update", "self-repair"}]  # nor updates or repair
     results = []
     for name, check in checks:
         try:
@@ -870,20 +1211,21 @@ def doctor_checks(cfg: dict) -> list[tuple[str, str, str, str]]:
     return results
 
 
-def doctor(cfg: dict) -> int:
+def write_doctor(results: list[tuple[str, str, str, str]]) -> Path:
+    """logs\\doctor.txt from doctor_checks' results: `doctor` and HyperDesk's Health both leave the report there."""
     lines = [f"Agent OS doctor  {time.strftime('%Y-%m-%d %H:%M:%S')}"]
-    failed = False
-    for name, status, detail, fix in doctor_checks(cfg):
-        failed = failed or status == FAIL
-        lines.append(f"{status}  {name:<12} {detail}")
+    for name, status, detail, fix in results:
+        lines.append(f"{status}  {name:<13} {detail}")
         if fix:
             lines.append(f"      fix: {fix}")
-    report = "\n".join(lines)
-    print(report)
-    log = ROOT / "logs" / "doctor.txt"
-    log.parent.mkdir(exist_ok=True)
-    log.write_text(report + "\n", encoding="utf-8")
-    return 1 if failed else 0
+    write_atomic(log := ROOT / "logs" / "doctor.txt", "\n".join(lines) + "\n")
+    return log
+
+
+def doctor(cfg: dict) -> int:
+    results = doctor_checks(cfg)
+    print(write_doctor(results).read_text(encoding="utf-8"), end="")
+    return 1 if any(r[1] == FAIL for r in results) else 0
 
 
 def npm_cmd() -> str:
@@ -923,12 +1265,28 @@ def install_steps(cutoff: str) -> list[dict]:
     ]
 
 
+def read_manifest(path: Path) -> list:
+    """install-manifest.json as a list; [] when there is none. One that cannot be read (cut in half by a kill) also
+    counts as empty, so an update still runs; its bytes are kept beside it once, as install-manifest.broken.json."""
+    try:
+        if isinstance(manifest := json.loads(path.read_text(encoding="utf-8")), list):
+            return manifest
+    except FileNotFoundError:
+        return []
+    except (OSError, ValueError):
+        pass
+    with contextlib.suppress(OSError):
+        if not (broken := path.with_name("install-manifest.broken.json")).exists():
+            shutil.copyfile(path, broken)
+    return []
+
+
 def install() -> int:
     """Install the approved tools that are missing. User scope only; records each one in install-manifest.json."""
     # ponytail: fixed 7-day cooldown on npm/PyPI releases (supply-chain hygiene); move to config.toml if it ever needs tuning.
     cutoff = (datetime.date.today() - datetime.timedelta(days=7)).isoformat()
     manifest_path = ROOT / "install-manifest.json"
-    manifest = json.loads(manifest_path.read_text(encoding="utf-8")) if manifest_path.exists() else []
+    manifest = read_manifest(manifest_path)
     env = dict(os.environ)
     if (ROOT.parent / ".uv-cache").is_dir():
         env["UV_CACHE_DIR"] = str(ROOT.parent / ".uv-cache")  # keep downloads off C:, same as the September setup
@@ -965,7 +1323,7 @@ def install() -> int:
         manifest.append({"component": name, "version": version, "source": step["source"], "location": path,
                          "command": " ".join(step["cmd"]), "reason": step["reason"],
                          "date": time.strftime("%Y-%m-%d"), "uninstall": step["uninstall"]})
-        manifest_path.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
+        write_atomic(manifest_path, json.dumps(manifest, indent=2) + "\n")
         say(f"OK    {name}: {version} at {path}")
     say("")
     say("Next, in a NEW terminal (sign-in is yours to do; nothing here touches credentials):")
@@ -986,8 +1344,61 @@ SMOKE_TOOLS = [{"type": "function", "function": {
     "parameters": {"type": "object", "properties": {"zone": {"type": "string"}}, "required": ["zone"]}}}]
 
 
-def smoke(cfg: dict) -> int:
-    """One tiny request per tier, checked against a schema. Proves each tier works end to end."""
+REVIEW_SAMPLE = ("Review this change. Verdict approve or request_changes.\n\nTask: say hello with a comma.\n\nDiff:\n"
+                 '--- a/hello.py\n+++ b/hello.py\n@@ -1 +1 @@\n-print("hello world")\n+print("hello, world")\n\n'
+                 "Test output (exit 0):\nOK")
+
+
+def selftest(cfg: dict) -> int:
+    """Test self-repair (`smoke --no-paid`): each link of the chain a Fix runs on, once, with no Claude, Codex or
+    Gemini call: a free-tier answer, opencode on the free tier, opencode on this PC's model, a review by local `code`.
+    Until 2026-11-11 that chain had never run on this PC. A link that cannot run now (OmniRoute off, a game, opencode
+    missing, a vendor limit) is a WARN that says why; only a link that ran and failed is a FAIL. Writes
+    logs\\selftest.txt and state\\selfrepair.json, which doctor's self-repair check reads."""
+    lines, steps = [f"Agent OS self-repair test  {now()}  (free tier and this PC only)"], {}
+    print(lines[0], flush=True)
+
+    def step(name: str, r: dict | None, skipped: str = "", ok=None) -> None:
+        # an opencode step is judged by r["ok"]: it answered in the event format ask_opencode reads
+        if not skipped and not r["ok"] and (re.search("tier unavailable|stopped: game running", r["error"])
+                                            or LIMIT_ERROR.search(r["error"])):
+            skipped = r["error"]  # nothing could run it: this PC or the vendor's limit, not a broken link
+        try:
+            good = not skipped and r["ok"] and (ok is None or ok(r["data"]))
+        except (KeyError, TypeError, AttributeError):
+            good = False
+        steps[name] = (f"WARN: skipped, {skipped[:200]}" if skipped else f"PASS: {r['seconds']}s" if good else
+                       f"FAIL: {(r['error'] or 'unexpected reply: ' + json.dumps(r['data']))[:300]}")
+        lines.append(f"{steps[name][:4]}  {name:<15} {steps[name][6:]}")
+        print(lines[-1], flush=True)
+
+    if why := free_unavailable(cfg):
+        step("free", None, why)
+    else:
+        step("free", ask_free(cfg, [{"role": "user", "content": "Reply with the single word READY."}], 120),
+             ok=lambda text: "READY" in text.upper())
+    version = opencode_version()
+    for name, model in (("opencode-free", ""), ("opencode-local", "ollama/" + LOCAL_AGENT.removeprefix("local:"))):
+        if not version:
+            step(name, None, "opencode does not run (agent-os install)")
+            continue
+        with tempfile.TemporaryDirectory() as d:  # empty and its own: opencode may edit where it runs
+            step(name, ask_opencode(cfg, SMOKE_PROMPT, Path(d), 300, model=model))
+    if why := local_unavailable(cfg):
+        step("review", None, why)
+    else:  # the call run_task's no-paid review makes, on a three-line diff
+        step("review", ask_local(cfg, "code", REVIEW_SAMPLE, schema=AGENT_SCHEMA, keep_alive=0, timeout=300,
+                                 num_predict=1500), ok=lambda data: data["verdict"] in ("approve", "request_changes"))
+    write_atomic(ROOT / "logs" / "selftest.txt", "\n".join(lines) + "\n")
+    write_atomic(ROOT / "state" / "selfrepair.json", json.dumps({"at": now(), "opencode": version, "steps": steps}))
+    return 1 if any(s.startswith(FAIL) for s in steps.values()) else 0
+
+
+def smoke(cfg: dict, no_paid: bool = False) -> int:
+    """One tiny request per tier, checked against a schema. Proves each tier works end to end.
+    no_paid: Test self-repair instead (selftest): the free tier and this PC only."""
+    if no_paid:
+        return selftest(cfg)
     lines = [f"Agent OS smoke  {time.strftime('%Y-%m-%d %H:%M:%S')}"]
     failed = False
 
@@ -997,7 +1408,7 @@ def smoke(cfg: dict) -> int:
             ok = r["ok"] and bool(good(r["data"]))
         except (KeyError, IndexError, TypeError, AttributeError):
             ok = False
-        missing = r["error"].endswith("is not installed")
+        missing = "is not installed" in r["error"]  # not endswith: failure() adds the log's path after it
         failed = failed or not (ok or missing)
         status = PASS if ok else WARN if missing else FAIL
         detail = json.dumps(r["data"])[:120] if ok else (r["error"] or f"unexpected reply: {json.dumps(r['data'])[:200]}")
@@ -1020,8 +1431,15 @@ def smoke(cfg: dict) -> int:
                lambda calls: calls[0]["function"]["name"] == "get_time")
     workspace = ROOT.parent / "workspace"
     cwd = workspace if workspace.is_dir() else ROOT
-    record("claude", ask_claude(SMOKE_PROMPT, SMOKE_SCHEMA, cwd), ready)
-    record("codex", ask_codex(SMOKE_PROMPT, SMOKE_SCHEMA, cwd), ready)
+    with contextlib.closing(ledger()) as con:  # inside the daily cap and counted in it, like any other agent call
+        for agent, ask in (("claude", ask_claude), ("codex", ask_codex)):
+            if refusal := cap_reached(con, cfg):
+                lines.append(f"WARN  {agent:<17} skipped: {refusal}")
+                print(lines[-1], flush=True)
+                continue
+            r = ask(SMOKE_PROMPT, SMOKE_SCHEMA, cwd)
+            record_call(con, "smoke", "smoke", agent, r, "")
+            record(agent, r, ready)
     (ROOT / "logs").mkdir(exist_ok=True)
     (ROOT / "logs" / "smoke.txt").write_text("\n".join(lines) + "\n", encoding="utf-8")
     return 1 if failed else 0
@@ -1121,9 +1539,13 @@ def port_open(port: int) -> bool:
 
 def start_ollama() -> None:
     """Ollama no longer starts at sign-in (Ben, 2026-10-07): opening HyperDesk or Home Base starts it."""
-    app = Path(os.environ.get("LOCALAPPDATA", "")) / "Programs" / "Ollama" / "ollama app.exe"
-    if not port_open(11434) and app.exists():
-        subprocess.Popen([str(app)], cwd=app.parent)  # not ours: it would hold the install folder open, so uninstall fails
+    home = Path(os.environ.get("LOCALAPPDATA", "")) / "Programs" / "Ollama"
+    if port_open(11434):
+        return
+    if (home / "ollama app.exe").exists():
+        subprocess.Popen([str(home / "ollama app.exe")], cwd=home)  # not ours: it would hold the install folder open, so uninstall fails
+    elif (home / "ollama.exe").exists():  # no tray app: the server alone, hidden, still in its own folder
+        subprocess.Popen([str(home / "ollama.exe"), "serve"], cwd=home, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
 
 
 def present(services: dict) -> dict:
@@ -1146,9 +1568,13 @@ def listening_pids(port: int) -> list[int]:
 
 def stop_service(name: str) -> str:
     if name == "OmniRoute":  # its own stop ends the supervisor first; killing the server alone gets it restarted
-        p = subprocess.run([str(ROOT.parent / "tools" / "node" / "omniroute.cmd"), "stop"], capture_output=True,
-                           encoding="utf-8", errors="replace", timeout=60, creationflags=subprocess.CREATE_NO_WINDOW,
-                           env={**os.environ, "DATA_DIR": str(ROOT.parent / "omniroute-data")})
+        try:  # run_tree: an npm .cmd shim, whose node.exe would hold the pipes past subprocess.run's timeout
+            p = run_tree([str(ROOT.parent / "tools" / "node" / "omniroute.cmd"), "stop"], 60, text=True,
+                         encoding="utf-8", errors="replace", env={**os.environ, "DATA_DIR": str(ROOT.parent / "omniroute-data")})
+        except subprocess.TimeoutExpired:
+            return "OmniRoute did not stop within 60 seconds. Try Stop again."
+        except OSError as e:
+            return f"OmniRoute could not be stopped: {e}"
         return (p.stdout + p.stderr).strip()
     pids = listening_pids(SERVICES[name][0])
     if not pids:
@@ -1194,6 +1620,11 @@ def update(cfg: dict, check_only: bool = False) -> int | None:
             return None  # its update.txt and history stay that run's, and it runs the self-check itself
     failed = False
     changed = []
+    # One line per install, written before it starts and gone when the loop ends: the kill switch (Stop AI.bat) ends
+    # this process mid-install, and its rollback and its log die with it. A leftover file names what was cut short.
+    progress = ROOT / "state" / "update-progress.txt"
+    if cut := (progress.read_text(encoding="utf-8", errors="replace").split("\n") if progress.is_file() else [])[-2:-1]:
+        say(f"WARN  {cut[0]} install was cut short last time")  # [-2]: every line ends with a newline
     for u in UPDATES:
         have, want = installed_version(u), newest_release(u, cutoff)
         label = f"{u['name']:<16} {have or '?':>9} -> {want or '?':<9}"
@@ -1219,7 +1650,12 @@ def update(cfg: dict, check_only: bool = False) -> int | None:
         if check_only or busy:
             say(f"{'SKIP' if busy else 'NEW '}  {label} {busy and 'skipped: ' + busy}".rstrip())
             continue
-        before = bool(u.get("verify")) and u["verify"]()[0] == PASS  # a check already failing must not undo every update
+        check = u["verify"]() if u.get("verify") else None
+        before = bool(check) and check[0] == PASS  # a check already failing must not undo every update
+        if check and not before:  # but said: Claude Code updated unverified from 2026-11-06 without a line saying so
+            say(f"WARN  {u['name']} not verified: {check[1]}")
+        with open(progress, "a", encoding="utf-8") as f:
+            f.write(f"{u['name']}\n")
         code, out = set_version(u, want, cutoff)
         works = installed_version(u) == want and (not u["tool"] or run([u["tool"], "--version"], 60)[0] == 0)
         if code == 0 and works and before and (check := u["verify"]())[0] != PASS:
@@ -1231,6 +1667,8 @@ def update(cfg: dict, check_only: bool = False) -> int | None:
         failed = True
         back = set_version(u, have, cutoff)[0] == 0 and installed_version(u) == have
         say(f"FAIL  {label} exit {code}: {first_line(out)[:150]}; {'rolled back to ' + have if back else 'ROLLBACK FAILED'}")
+    if not check_only:
+        progress.unlink(missing_ok=True)
 
     # opencode must still answer headless (a release could change the `run --format json` events ask_opencode reads).
     # Claude and Codex were checked by their sign-in status above: no paid call here. This is one free-tier or local
@@ -1239,33 +1677,45 @@ def update(cfg: dict, check_only: bool = False) -> int | None:
         if u["tool"] == "opencode":
             with tempfile.TemporaryDirectory() as d:
                 r = ask_opencode(cfg, SMOKE_PROMPT, Path(d), 300)
-                if "tier unavailable" in (free := r["error"]):  # refused before running: try this PC's model
+                # Any failure on the free tier (off, a rejected key, a 5xx, a limit) may be the tier's own: this PC's
+                # model decides before the release is blamed. r["ok"] is the proof: opencode answered in the event
+                # format ask_opencode reads. (Until 2026-11-11 the word READY was looked for in fields the parser can
+                # drop, and a good release was rolled back when OmniRoute's combo failed.)
+                if not r["ok"]:
+                    free = r["error"]
                     r = ask_opencode(cfg, SMOKE_PROMPT, Path(d), 300, model="ollama/" + LOCAL_AGENT.removeprefix("local:"))
-            if re.search("tier unavailable|stopped: game running", r["error"]) or LIMIT_ERROR.search(r["error"]):
+            if r["ok"]:
+                say(f"OK    {u['name']} answers headless after the update")
+            elif re.search("tier unavailable|stopped: game running", r["error"]) or LIMIT_ERROR.search(r["error"]):
                 # nothing could run it (or a game started under it): not the release's fault
                 say(f"WARN  {u['name']} not checked headless (kept: --version works): "
                     + "; ".join(dict.fromkeys((free[:120], r["error"][:120]))))
-            elif not (r["ok"] and "READY" in str(r["data"]).upper()):
+            else:
                 failed = True
                 back = set_version(u, old, cutoff)[0] == 0 and installed_version(u) == old
                 say(f"FAIL  {u['name']} no longer answers headless: {r['error'][:150]}; "
                     f"{'rolled back to ' + old if back else 'ROLLBACK FAILED'}")
                 continue
-            else:
-                say(f"OK    {u['name']} answers headless after the update")
         record = ROOT / "install-manifest.json"  # keep the recorded version true
-        manifest = json.loads(record.read_text(encoding="utf-8")) if record.exists() else []
+        manifest = read_manifest(record)
         if not (entry := next((m for m in manifest if m["component"] == u["name"]), None)):  # Open WebUI, Qwen Code
             manifest.append(entry := {"component": u["name"], "source": f"{u['kind']} {u['pkg']}"})
         entry.update(version=new, date=time.strftime("%Y-%m-%d"))  # the version checked above
-        record.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
-    (ROOT / "logs").mkdir(exist_ok=True)
+        write_atomic(record, json.dumps(manifest, indent=2) + "\n")
     if failed:
         notify("Update problem", "; ".join(x for x in lines if x.startswith("FAIL"))[:300])
     if not check_only:  # a check streams to its console; it must not erase the last real run's FAIL lines
-        (ROOT / "logs" / "update.txt").write_text("\n".join(lines) + "\n", encoding="utf-8")
+        if why := backup_ledger():
+            say(f"WARN  the ledger was not copied to state\\agent_os.backup.db: {why}")
+        # the log first, the usage bookkeeping after it: a kill during ccusage (up to 9 minutes) lost the run's log
+        write_atomic(ROOT / "logs" / "update.txt", "\n".join(lines) + "\n")
         with open(ROOT / "logs" / "update-history.txt", "a", encoding="utf-8") as f:
             f.write("\n".join(lines) + "\n\n")
+        if not failed:  # this run got through: what stopped an earlier one is no longer a finding
+            (ROOT / "logs" / "agent-os-crash.txt").unlink(missing_ok=True)
+        # daily, so token counts reach the ledger before Claude Code's 30-day cleanup deletes their logs
+        for kind, report in KEPT_USAGE:
+            keep_usage(kind, report, ccusage(kind, report))
         msvcrt.locking(lock.fileno(), msvcrt.LK_UNLCK, 1)  # the next update may start
         lock.close()
     return 1 if failed else 0
@@ -1324,7 +1774,8 @@ def ledger() -> sqlite3.Connection:
         create table if not exists actions(at text, what text, detail text);
         create table if not exists jobs(id text primary key, created text, input text, kind text, route text,
             why text, state text, output text, error text, task text, files text, seconds real);
-        create table if not exists summaries(thread text, upto int, summary text, primary key (thread, upto));""")
+        create table if not exists summaries(thread text, upto int, summary text, primary key (thread, upto));
+        create table if not exists usage_log(source text, key text, tokens int, data text, primary key (source, key));""")
     # HyperDesk conversations; said = the whole input typed, attach = files Ben attached (added after the table shipped)
     for column in ("thread", "batch", "said", "attach"):
         with contextlib.suppress(sqlite3.OperationalError):
@@ -1405,6 +1856,8 @@ def call_agent(con: sqlite3.Connection, cfg: dict, task_id: str, role: str, agen
     if agent in ("opencode", LOCAL_AGENT):  # implementer only: no read-only mode or schema, so it never reviews or plans
         r = ask_opencode(cfg, prompt, cwd, session=session,
                          model="ollama/" + LOCAL_AGENT.removeprefix("local:") if agent == LOCAL_AGENT else "")
+    elif agent not in ("claude", "codex"):  # a typo in config.toml must not become a Codex call
+        return result(time.monotonic(), error=f"unknown agent {agent!r}: not installed here (claude, codex or opencode)")
     elif refusal := cap_reached(con, cfg):
         return result(time.monotonic(), error=refusal)
     else:
@@ -1468,13 +1921,72 @@ def classify(cfg: dict, task: str) -> tuple[int, str]:
     return 2, f"no rule matched, local model unavailable ({why}); default"
 
 
+FAILED_TEST = re.compile(r"^(?:FAIL|ERROR): (\S+) \(([^)\s]+)\)", re.M)
+
+
+def failed_tests(out: str) -> set[str]:
+    """Test ids from unittest's "FAIL: name (id)" lines. 3.12 puts the whole id in the brackets, older ones the class."""
+    return {i if i.endswith("." + n) else f"{i}.{n}" for n, i in FAILED_TEST.findall(out)}
+
+
+def red_note(wt) -> Path:
+    """Where a task's worktree keeps the tests that already failed before its change: inside its git folder, so never
+    committed, and Apply judges a later merge by the same rule the task passed under."""
+    p = Path(run(["git", "-C", str(wt), "rev-parse", "--git-path", "agent-os-red"])[1])
+    return p if p.is_absolute() else Path(wt) / p
+
+
+def still_green(code: int, out: str, was_red: set[str], before_out: str) -> bool:
+    """The gate: green, or the baseline was already red and nothing failed that passed before. A run that went from
+    some tests to none (discovery broken, tests\\ deleted) is never green, though unittest's exit 5 is (run_tests)."""
+    if "(no tests ran" in out and "(no tests ran" not in before_out:
+        return False
+    if code == 0:
+        return True
+    now_red = failed_tests(out)
+    return bool(was_red and now_red) and code not in (124, 127) and now_red <= was_red
+
+
+def guarded(con: sqlite3.Connection, task_id: str, body) -> int:
+    """body(), but a crash or Ctrl+C marks the task FAILED first, so no row stays busy for good (one sat in
+    CONTEXT_BUILDING from 2026-10-19 on)."""
+    try:
+        return body()
+    except BaseException as e:
+        with contextlib.suppress(Exception):  # the ledger itself may be what broke
+            if con.execute("select state from tasks where id = ?", (task_id,)).fetchone()[0] in BUSY_STATES:
+                set_state(con, task_id, "FAILED", f"TOOL: {e!r}"[:300], error=repr(e), error_class="TOOL")
+        raise
+
+
+def outside_file(task: str, repo: Path) -> str:
+    """The first existing file a typed task names by absolute path outside repo, else ''.
+    ponytail: only short tasks; Improve's long generated ones quote tracebacks full of outside paths."""
+    if len(task) > 400:
+        return ""
+    for m in re.finditer(r"[A-Za-z]:[\\/][^\s\"'`<>|*?]+", task):
+        p = Path(m.group().rstrip(".,;:)"))
+        with contextlib.suppress(OSError):
+            if p.is_file() and not p.resolve().is_relative_to(repo):
+                return str(p)
+    return ""
+
+
 def run_task(cfg: dict, task: str, repo: Path, level: int | None = None, no_paid: bool = False) -> int:
-    """no_paid: the free tier and this PC only (opencode, then the local reviewer); no Claude or Codex call."""
+    """no_paid: the free tier and this PC only (opencode, then the local reviewer); no Claude or Codex call.
+    A change to Agent OS itself is always no_paid (Ben, 2026-10-23: self-repair without paid AI)."""
     con = ledger()
     task_id = time.strftime("%Y%m%d-%H%M%S") + f"-{time.time_ns() // 1_000_000 % 1000:03d}"
+    code, top = run(["git", "-C", str(repo), "rev-parse", "--show-toplevel"], timeout=120)
+    own = code == 0 and Path(top).resolve() == ROOT
     con.execute("insert into tasks (id, created, task, repo) values (?, ?, ?, ?)", (task_id, now(), task, str(repo)))
-    set_state(con, task_id, "RECEIVED", task)
+    set_state(con, task_id, "RECEIVED", task + (" [Agent OS itself: free tier and this PC only, no paid calls]"
+                                                if own else ""))
+    return guarded(con, task_id, lambda: _run_task(con, task_id, cfg, task, repo, level, no_paid or own))
 
+
+def _run_task(con: sqlite3.Connection, task_id: str, cfg: dict, task: str, repo: Path, level: int | None,
+              no_paid: bool) -> int:
     def git(where: Path, *args: str) -> tuple[int, str]:
         return run(["git", "-C", str(where), *args], timeout=120)
 
@@ -1488,6 +2000,10 @@ def run_task(cfg: dict, task: str, repo: Path, level: int | None = None, no_paid
     repo, workspace = Path(top).resolve(), (ROOT.parent / "workspace").resolve()
     if not (repo.is_relative_to(workspace) or repo == ROOT):  # Agent OS itself: its worktree lives in workspace too
         return fail(f"{repo} is outside {workspace}, the approved agent boundary", "PERMISSION")
+    if outside := outside_file(task, repo):  # the agent's worktree can't reach it: 25 wasted minutes, twice (2026-11-12)
+        return fail(f"{outside} is outside {repo.name}, so the agent can't open it (it works in a copy of "
+                    f"{repo.name} only). Edit that file yourself, or name a file inside {repo.name}.",
+                    "USER_ACTION_REQUIRED")
     level, reason = (level, "--level") if level is not None else classify(cfg, task)
     if no_paid and level == 3:  # the architect is a paid call
         level, reason = 2, f"{reason}; level 3 runs as 2 without paid calls"
@@ -1498,8 +2014,9 @@ def run_task(cfg: dict, task: str, repo: Path, level: int | None = None, no_paid
 
     set_state(con, task_id, "CONTEXT_BUILDING")
     test_cmd = test_command(repo)
-    context, tests_before = build_context(repo, task, test_cmd, CONTEXT_BUDGET)
-    update_task(con, task_id, context=context, tests_before=tests_before)
+    if level <= 1:
+        context, tests_before = build_context(repo, task, test_cmd, CONTEXT_BUDGET)
+        update_task(con, task_id, context=context, tests_before=tests_before)
     if level == 0:
         print(context)
         set_state(con, task_id, "COMPLETED", "deterministic evidence only, no model")
@@ -1522,30 +2039,52 @@ def run_task(cfg: dict, task: str, repo: Path, level: int | None = None, no_paid
     # this PC's 11.5 GB qwen-agent runs only where HyperDesk holds its GPU lane for it (self-changes).
     on_free = implementer == "opencode" and cfg["agents"].get("opencode_model", "omniroute/free").startswith("omniroute/")
     chain = [implementer, *([LOCAL_AGENT] if on_free and no_paid else []), *([] if no_paid else [other])]
-    plan = ""
-    if level == 3:
-        set_state(con, task_id, "PLANNING", f"architect: {other}")
-        text, version = load_prompt("architect")
-        r = call_agent(con, cfg, task_id, "architect", other, f"{text}\n\nTask: {task}\n\n{context}", version, repo)
-        if not r["ok"]:
-            return fail(f"{other}: {r['error']}", error_class(r["error"]))
-        plan = "\n".join(f"{i}. {step}" for i, step in enumerate(r["data"]["plan"], 1))
 
+    # The worktree comes first and the baseline is measured in it: a test that passes only in the live folder (it
+    # read a file beside the repo) failed every self-repair while a live baseline showed nothing (2026-11-11).
     base = git(repo, "rev-parse", "HEAD")[1]
     branch, wt = f"agent-os/{task_id}", workspace / "worktrees" / f"{repo.name}-{task_id}"
     code, out = git(repo, "worktree", "add", "-q", "-b", branch, str(wt), base)
     if code != 0:
         return fail(f"git worktree add: {out}", "TOOL")
     update_task(con, task_id, worktree=str(wt), branch=branch, base=base)
+
+    def fail_clean(error: str, cls: str, **fields) -> int:  # an untouched worktree is no evidence: remove it
+        if not git(wt, "status", "--porcelain")[1] and git(wt, "rev-parse", "HEAD")[1] == base:
+            drop_worktree(str(repo), str(wt), branch, merged=False)
+            return fail(error, cls, worktree=None, branch=None, **fields)
+        return fail(error, cls, **fields)
+
+    tests_before, before_out = run_tests(wt, test_cmd)
+    if tests_before == 124:
+        return fail_clean(f"the tests timed out before any change ({before_out}); nothing was asked of a model",
+                          "ENVIRONMENT", tests_before=tests_before)
+    was_red = failed_tests(before_out) if tests_before else set()
+    already = (f"{len(was_red)} test{'s' * (len(was_red) != 1)} already failed before the change: "
+               + ", ".join(sorted(was_red))[:600]) if was_red else ""
+    # the tests the task names must pass; ponytail: a name match, so "test_add" in the text also names T.test_add
+    named = {t for t in was_red if t in task or re.search(rf"\b{re.escape(t.rsplit('.', 1)[-1])}\b", task)}
+    with contextlib.suppress(OSError):  # for Apply's merge test; without it Apply is strict (green only)
+        red_note(wt).write_text("\n".join([*(["(no tests ran)"] if "(no tests ran" in before_out else []),
+                                           *sorted(was_red)]), encoding="utf-8")
+
+    def passes(code: int, out: str) -> bool:
+        """Green, or (the baseline already red) no new failure and every named test that failed now passes."""
+        return still_green(code, out, was_red, before_out) and not named & failed_tests(out)
+
+    context, _ = build_context(repo, task, test_cmd, CONTEXT_BUDGET, tests=(tests_before, before_out))
+    update_task(con, task_id, context=context, tests_before=tests_before)
+    plan = ""
+    if level == 3:
+        set_state(con, task_id, "PLANNING", f"architect: {other}")
+        text, version = load_prompt("architect")
+        r = call_agent(con, cfg, task_id, "architect", other, f"{text}\n\nTask: {task}\n\n{context}", version, repo)
+        if not r["ok"]:
+            return fail_clean(f"{other}: {r['error']}", error_class(r["error"]))
+        plan = "\n".join(f"{i}. {step}" for i, step in enumerate(r["data"]["plan"], 1))
     text, version = load_prompt("implementer")
     prompt = (f"{text}\n\nTask: {task}\nTest command: python {' '.join(test_cmd[1:])}\n"
               + (f"\nPlan from the architect:\n{plan}\n" if plan else "") + f"\n{context}")
-
-    def fail_clean(error: str, cls: str) -> int:  # an untouched worktree is no evidence: remove it with its branch
-        if not git(wt, "status", "--porcelain")[1] and git(wt, "rev-parse", "HEAD")[1] == base:
-            drop_worktree(str(repo), str(wt), branch, merged=False)
-            return fail(error, cls, worktree=None, branch=None)
-        return fail(error, cls)
 
     kept = None  # the last free or local reply that ended fine but changed nothing
     for i, agent in enumerate(chain):  # each fallback starts from a clean worktree
@@ -1571,39 +2110,46 @@ def run_task(cfg: dict, task: str, repo: Path, level: int | None = None, no_paid
     def validate() -> tuple[list[str], int, int, str]:
         """Commit whatever the agent left, then the controller runs the tests itself."""
         git(wt, "add", "-A")
-        git(wt, "-c", "user.name=Agent OS", "-c", "user.email=agent-os@localhost", "commit", "-q", "-m",
-            f"agent-os {task_id}: {task[:72]}")
+        git(wt, *GIT_ID, "commit", "-q", "-m", f"agent-os {task_id}: {task[:72]}")
         rows = [line.split("\t") for line in git(wt, "diff", "--numstat", base)[1].splitlines()]
         lines = sum(int(row[0]) + int(row[1]) for row in rows if row[0].isdigit() and row[1].isdigit())
-        set_state(con, task_id, "VALIDATING", f"{len(rows)} files, {lines} lines changed")
+        set_state(con, task_id, "VALIDATING", f"{len(rows)} files, {lines} lines changed" + (f"; {already}" * bool(already)))
         return [row[-1] for row in rows], lines, *run_tests(wt, test_cmd)
 
     files, lines, tests_after, test_out = validate()
     unfinished = not files and (r["data"] or {}).get("verdict") == "unfinished"  # ended its turn before its final JSON
-    if files and tests_after != 0 or unfinished:
+    if files and not passes(tests_after, test_out) or unfinished:
         fix = ("You stopped before changing any file. Make the change now, then run the test command." if unfinished
                else f"Your change is committed, but the tests fail:\n{test_out[-6000:]}\n\nFix that.")
         # Resuming the implementer's session reuses its cached context: only the failure is sent again.
         set_state(con, task_id, "EXECUTING", f"repair round by {agent}" + (" (resumed)" if r["session"] else ""))
-        call_agent(con, cfg, task_id, "repair", agent, fix if r["session"] else f"{prompt}\n\n{fix}", version, wt,
-                   write=True, session=r["session"])
+        repair = call_agent(con, cfg, task_id, "repair", agent, fix if r["session"] else f"{prompt}\n\n{fix}", version,
+                            wt, write=True, session=r["session"])
         files, lines, tests_after, test_out = validate()
+        if not repair["ok"] and not (files and passes(tests_after, test_out)):  # its own error, not "tests fail"
+            error = f"{agent}: {repair['error']}"
+            return fail(error, error_class(repair["error"]), tests_after=tests_after) if files else \
+                fail_clean(error, error_class(repair["error"]))
     stat = git(wt, "diff", "--stat", base)[1]
     if not files:
         return fail_clean(f"{agent} changed nothing: {(r['data'] or {}).get('summary', '')[:300]}", "MODEL")
-    if tests_after != 0:
+    if not passes(tests_after, test_out):
         return fail(f"tests still fail after one repair round (exit {tests_after})", "VALIDATION",
                     tests_after=tests_after, diff_stat=stat)
 
     review, findings = "skipped: small change, nothing security-sensitive", []
-    if lines > REVIEW_OVER_LINES or RISKY.search(task + " " + " ".join(files)):
+    # the size rule saves paid calls only: this PC's review costs nothing, so a no-paid change always gets one
+    if no_paid or lines > REVIEW_OVER_LINES or RISKY.search(task + " " + " ".join(files)):
         local = "local:code"  # this PC's coding model (32K context: the ~65K-char prompt below fits)
         reviewer = local if no_paid else other if agent in (implementer, LOCAL_AGENT) else \
             implementer if implementer != "opencode" else "codex"
         set_state(con, task_id, "REVIEWING", f"reviewer: {reviewer} (sees task, diff, tests; not the implementer's notes)")
         text, rversion = load_prompt("reviewer")
-        ask = (f"{text}\n\nTask: {task}\n\nDiff:\n{git(wt, 'diff', base)[1][:60000]}\n\n"
-               f"Test output (exit 0):\n{test_out[-4000:]}")
+        diff = git(wt, 'diff', base)[1]
+        diff = diff[:60000] + (f"\n[diff cut: {len(diff) - 60000} more characters you have not seen; say so in risks]"
+                               if len(diff) > 60000 else "")
+        ask = (f"{text}\n\nTask: {task}\n\nDiff:\n{diff}\n\n"
+               f"Test output (exit {tests_after}):\n{test_out[-4000:]}")
         r = None if no_paid else call_agent(con, cfg, task_id, "reviewer", reviewer, ask, rversion, wt)
         if r is None:  # --no-paid: this PC reviews (HyperDesk holds the GPU lane for self-changes; a workspace task has
             if why := local_unavailable(cfg):  # none, so a failed paid review there stays "failed", not a local load)
@@ -1615,9 +2161,10 @@ def run_task(cfg: dict, task: str, repo: Path, level: int | None = None, no_paid
             reviewer, r = local, mine
         review = f"{reviewer}: {r['data']['verdict']}" if r["ok"] else f"{reviewer} failed: {r['error'][:200]}"
         findings = r["data"]["findings"] + r["data"]["risks"] if r["ok"] else []
-    set_state(con, task_id, "AWAITING_APPROVAL", f"tests pass; review {review}", tests_after=0, diff_stat=stat,
+    gate = "tests pass" if tests_after == 0 else f"no test fails that passed before ({already})"
+    set_state(con, task_id, "AWAITING_APPROVAL", f"{gate}; review {review}", tests_after=tests_after, diff_stat=stat,
               review=json.dumps({"verdict": review, "findings": findings}))
-    print(f"\n{stat}\ntests: exit {tests_before} before, 0 after\nreview: {review}")
+    print(f"\n{stat}\ntests: exit {tests_before} before, {tests_after} after\nreview: {review}")
     for f in findings:
         print(f"  - {f}")
     print(f"branch {branch} in {wt}\n  merge:   agent-os merge {task_id}\n  discard: agent-os rollback {task_id}")
@@ -1630,6 +2177,10 @@ def research(cfg: dict, question: str, show_browser: bool = False) -> int:
     task_id = time.strftime("%Y%m%d-%H%M%S") + f"-{time.time_ns() // 1_000_000 % 1000:03d}"
     con.execute("insert into tasks (id, created, task, repo) values (?, ?, ?, 'web')", (task_id, now(), question))
     set_state(con, task_id, "RECEIVED", question)
+    return guarded(con, task_id, lambda: _research(con, task_id, cfg, question, show_browser))
+
+
+def _research(con: sqlite3.Connection, task_id: str, cfg: dict, question: str, show_browser: bool) -> int:
     if refusal := cap_reached(con, cfg):
         set_state(con, task_id, "FAILED", f"USER_ACTION_REQUIRED: {refusal}", error=refusal,
                   error_class="USER_ACTION_REQUIRED")
@@ -1709,21 +2260,37 @@ def merge_task(con: sqlite3.Connection, task_id: str) -> int:
     if why := clean_tree(repo):
         print(why)
         return 1
-    how = "fast-forwarded"
+    how, target = "fast-forwarded", run(["git", "-C", repo, "rev-parse", "--abbrev-ref", "HEAD"])[1]
     code, out = run(["git", "-C", repo, "merge", "--ff-only", "-q", branch], timeout=120)
-    if code != 0:  # the repo moved on since the task began: merge without committing, test, and keep it only if green
-        how = "merged"
-        code, out = run(["git", "-C", repo, *GIT_ID, "merge", "--no-ff", "--no-commit", "-q", branch], timeout=120)
-        if code == 0:
-            code, out = run_tests(Path(repo), test_command(Path(repo)))
-        if code == 0:
-            code, out = run(["git", "-C", repo, *GIT_ID, "commit", "-q", "--no-edit"], timeout=120)
-        if code != 0:
-            run(["git", "-C", repo, "merge", "--abort"], timeout=120)  # the tree is as it was before the merge
-            print("This change clashes with changes made after it was prepared, so nothing was applied. "
-                  f"Discard it and ask again.\n{out[-1500:]}")
+    if code != 0:  # the repo moved on since the task began. The merge and its tests happen in the task's worktree and
+        how = "merged"  # the repo only fast-forwards: a kill mid-test (Game Mode's kill switch) leaves nothing staged
+        if not wt or not Path(wt).is_dir():
+            print(f"The task's folder {wt} is gone, so it cannot be applied. Discard it and ask again.")
             return 1
-    target = run(["git", "-C", repo, "rev-parse", "--abbrev-ref", "HEAD"])[1]
+        # The merge is made on a detached HEAD, never on the task branch: a kill during its tests then leaves the
+        # branch as the task made it, and the next Apply cannot fast-forward the live folder to an untested merge
+        # (review, 2026-11-11). A merge a kill left half done in the worktree is ended first.
+        note = red_note(wt)  # a task from before the note (2026-11-11): judged as a repo without tests was
+        before = note.read_text(encoding="utf-8") if note.is_file() else "(no tests ran)"
+        was_red = {t for t in before.splitlines() if t and not t.startswith("(")}
+        ours = target if target != "HEAD" else run(["git", "-C", repo, "rev-parse", "HEAD"])[1]  # detached: the commit
+        run(["git", "-C", wt, "merge", "--abort"], timeout=120)
+        run(["git", "-C", wt, "checkout", "-q", "-f", "--detach", branch], timeout=120)
+        code, out = run(["git", "-C", wt, *GIT_ID, "merge", "--no-edit", "-q", ours], timeout=120)
+        why = "This change clashes with changes made after it was prepared"
+        if code != 0:
+            run(["git", "-C", wt, "merge", "--abort"], timeout=120)
+        else:
+            code, out = run_tests(Path(wt), test_command(Path(wt)))
+            if still_green(code, out, was_red, before):  # the task already passed with these red; nothing new may fail
+                merged = run(["git", "-C", wt, "rev-parse", "HEAD"])[1]  # refused only if the repo moved again meanwhile
+                code, out = run(["git", "-C", repo, "merge", "--ff-only", "-q", merged], timeout=120)
+            else:
+                code, why = code or 1, "With the changes made after it was prepared, tests fail that passed before"
+        run(["git", "-C", wt, "checkout", "-q", "-f", branch], timeout=120)  # back on the task branch, untouched
+        if code != 0:
+            print(f"{why}, so nothing was applied. Discard it and ask again.\n{out[-1500:]}")
+            return 1
     error = drop_worktree(repo, wt, branch, merged=True)
     set_state(con, task_id, "COMPLETED", f"{how} {target}" + (f"; cleanup: {error}" if error else ""))
     return 0
@@ -1785,6 +2352,53 @@ def rollback_task(con: sqlite3.Connection, task_id: str) -> int:
     return 0
 
 
+def rollback_stale(con: sqlite3.Connection, only: str = "") -> int:
+    """Discard every task stale_tasks() lists, one line each; one that cannot be discarded does not stop the rest.
+    only: the comma-separated ids Ben saw in the confirm box, so a task that went stale since is not taken too."""
+    keep = {i for i in only.split(",") if i}
+    stale, failed = [(i, s) for i, s in stale_tasks(con) if not keep or i in keep], 0
+    if not stale:
+        print("No stale tasks to discard.")
+    for task_id, state in stale:
+        said = io.StringIO()
+        try:
+            with contextlib.redirect_stdout(said):
+                code = rollback_task(con, task_id)
+        except Exception as e:  # a row that cannot be read must not stop the others
+            code = 1
+            said.write(repr(e))
+        last = (said.getvalue().strip().splitlines() or ["no reason given"])[-1]
+        print(f"{task_id}: discarded ({state})" if code == 0 else f"{task_id}: not discarded: {last}")
+        failed += code != 0
+    return 1 if failed else 0
+
+
+def merge_abort() -> int:
+    """Put back what an update or undo that stopped halfway left in Agent OS's folder (Ben's click: System, Improve,
+    "Put it back"). Exit 0 when something was put back and when there was nothing to put back."""
+    git, done = ROOT / ".git", []
+    if left_over("index.lock"):  # a git killed mid-write; every other git write refuses while it is there
+        try:
+            (git / "index.lock").unlink()
+        except OSError as e:
+            print(f"Could not clear the lock a stopped update left in {git}: {e}")
+            return 1
+        done.append("cleared the lock a stopped update left")
+    for head, cmd, what in (("MERGE_HEAD", "merge", "update"), ("REVERT_HEAD", "revert", "undo")):
+        if (git / head).exists():
+            code, out = run(["git", "-C", str(ROOT), *GIT_ID, cmd, "--abort"], timeout=120)
+            if code != 0:
+                print(f"Could not put back the {what} that stopped halfway: {first_line(out)}")
+                return 1
+            done.append(f"put back the {what} that stopped halfway")
+    if not done:
+        print("Nothing to put back: no update or undo stopped halfway.")
+    else:
+        said = " and ".join(done)
+        print(said[0].upper() + said[1:] + (", so the app files are as they were before it." if "put back" in said else "."))
+    return 0
+
+
 def inspect_task(con: sqlite3.Connection, task_id: str) -> None:
     cur = con.execute("select * from tasks where id = ?", (task_id,))
     task = dict(zip([d[0] for d in cur.description], cur.fetchone()))
@@ -1815,13 +2429,55 @@ def show_status(con: sqlite3.Connection, cfg: dict) -> None:
 
 def show_usage(con: sqlite3.Connection, days: int) -> None:
     print_table(con, "select date(at) day, case when agent like 'local:%' then 'local' when agent in ('free', 'opencode') "
-                     "then 'free' when agent = 'gemini' then 'API' else 'subscription' end kind, "
+                     "then 'free' when agent = 'gemini' or agent like 'api:%' then 'API' else 'subscription' end kind, "
                      "agent, count(*) calls, sum(ok) ok, round(sum(seconds), 1) seconds, sum(tokens_in) tokens_in, "
                      "sum(tokens_out) tokens_out, round(sum(cost_est_usd), 2) api_rate_usd from calls "
                      "where at >= date('now', 'localtime', ?) group by day, agent order by day, agent",
                 (f"-{days - 1} days",))
     print("\napi_rate_usd is Claude Code's own estimate at API prices; on the subscription it is usage, not a charge."
           "\nGemini API billing is controlled by your Google project; Gemini cost is not estimated here.")
+
+
+KEPT_USAGE = (("claude", "daily"), ("codex", "daily"), ("claude", "session"))  # what HyperDesk's Activity page reads
+
+
+def ccusage(kind: str, report: str) -> list[dict]:
+    """ccusage's reading of the local Claude Code / Codex logs (every session, not only Agent OS's); [] if it fails.
+    Not --offline: its bundled price table values every model newer than this ccusage at $0 (1.4 billion Fable 5.2 tokens
+    read $0 until 2026-11-16), so it fetches the current public price list, one GET that sends nothing of ours."""
+    # ponytail: with no internet ccusage falls back to the bundled table without saying so, and that count's $0 stays
+    # in the ledger until the next count online; compare costs in keep_usage if that ever shows
+    try:
+        data = json.loads(run(["ccusage", kind, report, "--json"], 180)[1])
+    except ValueError:
+        return []
+    return data.get({"daily": "daily", "session": "sessions", "blocks": "blocks"}[report]) or []
+
+
+def paid_on() -> bool:
+    """Ben's Paid API switch (HyperDesk's top bar, state\\paid.json): off stops every call billed to one of his own API
+    keys (Gemini direct here, the lead finder's Claude look-ups through its own copy of this check). Subscription
+    sign-ins, the free tier and local models are not paid API. Never switched: on, as before the switch existed."""
+    try:
+        return bool(json.loads((ROOT / "state" / "paid.json").read_text(encoding="utf-8"))["on"])
+    except OSError:
+        return True
+    except (ValueError, KeyError, TypeError):  # a damaged switch must not spend
+        return False
+
+
+def keep_usage(kind: str, report: str, rows: list[dict]) -> list[dict]:
+    """Store ccusage's days or sessions in the ledger and return every one ever kept, oldest first, so the totals outlive
+    Claude Code's 30-day log cleanup. A count only grows: a day whose logs were partly cleaned keeps its bigger count."""
+    source = f"{kind} {report}"
+    keyed = [(r.get("key") or r.get("date") or f"{r.get('projectPath')}/{r.get('sessionId')}", r) for r in rows]
+    with contextlib.closing(ledger()) as con:
+        con.executemany("insert into usage_log values (?, ?, ?, ?) on conflict (source, key) do update set "
+                        "tokens = excluded.tokens, data = excluded.data where excluded.tokens >= usage_log.tokens",
+                        [(source, k, r.get("totalTokens") or 0, json.dumps(r)) for k, r in keyed])
+        con.commit()
+        return [json.loads(d) for (d,) in con.execute("select data from usage_log where source = ? order by key",
+                                                       (source,))]
 
 
 # Local-tier benchmark: the two jobs the local model really does, with the production prompts.
@@ -1884,25 +2540,109 @@ def bench(cfg: dict) -> int:
 
 
 IMPROVE_DAYS = 7
+# doctor checks whose WARN the self-check lists next to the FAILs: the repair chain and the daily work stop without them
+GUARDS = ("opencode", "repair-models", "helpers", "self-repair", "daily-update", "claude", "codex")
 LIMIT_ERROR = re.compile(r"session limit|usage limit|rate limit|at capacity|quota|\b429\b", re.I)
-# Ben's to act on, not a bug (his uncommitted work, a guard that refused, a tier that is off): shown, no Fix task
+# Ben's to act on, not a bug (his uncommitted work, a guard that refused, a tier that is off), the repair run's own
+# verdict (a Fix for it would only run the same loop again) or a helper package this PC lacks: shown, no Fix task
 NOT_CODE = re.compile(r"USER_ACTION_REQUIRED|tier unavailable|not installed|not answering|not on this PC|game running|"
-                      r"not running|cancelled or cleared|timed out|being prepared|needs? review|daily cap", re.I)
-SELF_FIX = "In Agent OS (this repo: agent_os.py, hyperdesk.pyw, hyperdesk.html), "
+                      r"not running|cancelled or cleared|timed out|being prepared|needs? review|daily cap|"
+                      r"changed nothing|tests still fail|could not read|no longer answers headless|No module named|"
+                      r"permission requested: .*auto-rejecting", re.I)  # opencode's wall held (2026-11-12): not a bug
+# How every self-check task opens. Until 2026-11-11 it named three files, which sent the model to the wrong place
+# (the finding of 11-10 had its cause in a fourth); tasks merged before then still open with OLD_FIX.
+SELF_FIX = "In Agent OS (this repo), "
+OLD_FIX = "In Agent OS (this repo: agent_os.py, hyperdesk.pyw, hyperdesk.html), "
+FIX_IT = "Find the cause and fix it, with a unit test that reproduces it."
+# 14 server-log entries on 2026-11-08 and 11-10 had exactly this cause, and their traces named no file of the repo
+READER_HINT = ("The error is in the thread the standard library starts to read a child process's output, so no frame "
+               "names this repo's code. The cause is a subprocess call (subprocess.run, Popen or run_tree) that decodes "
+               'the output (text=True or encoding=) without errors="replace". Find those calls in the repo\'s .py and '
+               '.pyw files and add errors="replace".')
+
+
+def pip_hint(error: str) -> str:
+    """For an error that says a helper package is missing, which no code change cures: how Ben installs it. Else ''."""
+    if not (m := re.search(r"No module named '?(\w+)", error)):
+        return ""
+    # ponytail: pip's name is the module's, except Pillow (the one that was missing here, 2026-10-21 to 11-10);
+    # add a pair when another differs
+    package = {"PIL": "Pillow"}.get(m[1], m[1])
+    return (f"{m[1]} is a helper package this PC lacks, not a code bug. Install it from a normal Windows terminal: "
+            f"python -m pip install {package}\nAn install made inside a Claude session lands in that app's private "
+            "copy of AppData, where HyperDesk never sees it.")
+
+
+def code_changed() -> str:
+    """When this repo's code last changed, as the ledger writes times ('' with no code here): the newest of the
+    top-level Python files, the page and its scripts."""
+    times = [p.stat().st_mtime for kind in ("*.py", "*.pyw", "hyperdesk.html", "assets/*.js") for p in ROOT.glob(kind)]
+    return time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(max(times))) if times else ""
+
+
+def trace_evidence(trace: str, cap: int = 1200) -> tuple[str, str]:
+    """A logged traceback as evidence a small model can act on, and 'file:line in function' of its innermost frame in
+    this repo ('' when no frame is ours). Whole lines only, about `cap` characters: frames go outermost first, the
+    standard library's before ours; the Traceback line, our innermost frame, the last frame and the exception stay.
+    (Until 2026-11-11 it was the last 500 characters: the finding of 11-10 began ", line 1075, in _bootstrap_inner",
+    and a handler's own outer frames were the ones cut.) A page error's stack is innermost first with the error
+    last, and short: it passes whole."""
+    blocks = []  # [text, 0 theirs | 1 ours | 2 not a frame]: a frame with its source line under it
+    for line in trace.splitlines():
+        if not line.strip(" ^~"):  # blank, or the marks Python draws under a source line
+            continue
+        if FRAME.match(line):
+            blocks.append([line, int(bool(repo_frame(line)))])
+        elif line[0].isspace() and blocks:
+            blocks[-1][0] += "\n" + line
+        else:
+            blocks.append([line, 2])
+    frames = [i for i, b in enumerate(blocks) if b[1] < 2]
+    own = [i for i in frames if blocks[i][1]]
+    if frames:  # a traceback ends at its innermost frame; without one this is the page's stack, which starts there
+        where = repo_frame(blocks[own[-1]][0]) if own else ""
+    else:
+        where = next(filter(None, map(repo_frame, trace.splitlines())), "")
+    size = sum(len(b[0]) + 1 for b in blocks)
+    for i in sorted(frames, key=lambda i: blocks[i][1]):  # stable: within a kind, the outermost goes first
+        if size <= cap:
+            break
+        if i not in (frames[-1], *own[-1:]):
+            size -= len(blocks[i][0]) + 1
+            blocks[i][0] = None
+    text = "\n".join(b[0] for b in blocks if b[0] is not None)
+    if len(text) > cap:  # a message of many lines, or one endless line: its start, and the line the group is named by
+        last = text[text.rfind("\n") + 1:][:300]
+        head = text[:cap - len(last)]
+        text = head[:head.rfind("\n") + 1] + "[...]\n" + last
+    return text, where
+
+
+def stale_tasks(con: sqlite3.Connection) -> list[tuple[str, str]]:
+    """(id, state) of the tasks nothing runs any more: busy for over STALE_HOURS, or failed with its worktree kept
+    for a look. Ben's to discard; the self-check names them."""
+    return con.execute(f"select id, state from tasks where (state in ({','.join('?' * len(BUSY_STATES))}) or "
+                       "state = 'FAILED' and worktree is not null) and created < datetime('now', 'localtime', ?) "
+                       "order by id", (*BUSY_STATES, f"-{STALE_HOURS} hours")).fetchall()
 
 
 def improve(cfg: dict) -> int:
     """Self-check with no model calls: what failed, was asked again, or cost cloud tokens in the last week; where code
     can fix it, with a ready task Ben can run on Agent OS itself (HyperDesk: System, Improve; `run --repo` this folder,
     ends at his merge). The daily update runs it, so the list is fresh each morning. Writes logs\\improve.md,
-    state\\improve.json."""
+    state\\improve.json: each finding is {what, evidence, task} and, where a button without a model fits, actions.
+    A task's text stays the same from one self-check to the next (counts and thread names go in `what` only):
+    HyperDesk refuses a second Fix by comparing it with the tasks already waiting or applied."""
     found, since = [], f"-{IMPROVE_DAYS} days"
 
-    def add(what: str, evidence: str, task: str = "") -> None:
-        found.append({"what": what, "evidence": evidence.strip()[:700], "task": task and SELF_FIX + task})
+    def add(what: str, evidence: str, task: str = "", **more) -> None:  # 1700: a trace_evidence and the hint under it
+        found.append({"what": what, "evidence": evidence.strip("\n")[:1700], "task": task and SELF_FIX + task, **more})
 
     code, out = (0, "") if "share" in cfg else run_tests(ROOT, test_command(ROOT))  # the shared zip ships no tests
-    if code:  # the names go in the task too: after a flake, run_task's own test run passes and shows nothing
+    if code == 124:  # nothing says a test fails, so there is no task: a model cannot repair a busy PC
+        add("Agent OS tests timed out", f"{out}, so nothing says a test fails. Run self-check again; if it times out "
+            "every time, a test hangs.")
+    elif code:  # the names go in the task too: after a flake, run_task's own test run passes and shows nothing
         names = "\n".join(re.findall(r"^(?:FAIL|ERROR): .*", out, re.M)) or out[-300:]
         if run_tests(ROOT, test_command(ROOT))[0] == 0:  # ponytail: one re-run tells a flake from a break
             add("Agent OS tests are flaky", f"{names}\n{out[-400:]}", f"these unit tests failed once and passed on a "
@@ -1911,14 +2651,17 @@ def improve(cfg: dict) -> int:
         else:
             add("Agent OS tests fail", f"{names}\n{out[-400:]}",
                 f"make the failing unit tests pass without weakening them:\n{names}")
-    for name, status, detail, fix in doctor_checks(cfg):
-        if status == FAIL:
-            add(f"doctor: {name} fails", f"{detail}. {fix}")  # this PC's setup: Ben's to fix, not a code task
+    for name, status, detail, fix in doctor_checks(cfg):  # this PC's setup: Ben's to fix, never a code task
+        if status == FAIL:  # a half-applied update is the one he can end from the list, with no model
+            add(f"doctor: {name} fails", f"{detail}. {fix}", **({"actions": [{
+                "label": "Put it back", "do": "merge.abort", "confirm": "End the update that stopped halfway and put "
+                "the code back as it was before it started?"}]} if name == "git-state" else {}))
+        elif status == WARN and name in GUARDS:
+            add(f"doctor: {name} warns", f"{detail}. {fix}")
     log = ROOT / "logs" / "update.txt"
     if bad := [x for x in (log.read_text(encoding="utf-8").splitlines() if log.is_file() else []) if x.startswith("FAIL")]:
-        add("the last update failed", "\n".join(bad), "the last `agent-os update` (logs\\update.txt) reported:\n"
-            + "\n".join(bad) + "\nFind why in update() / set_version() and fix it, with a unit test. Do not run the "
-            "update itself: it changes installed tools.")
+        # an install that failed or was rolled back: this PC's tools, which no change to this repo's code cures
+        add("the last update failed", "\n".join(bad) + "\nSystem, Update now runs it again.")
     hist = ROOT / "logs" / "update-history.txt"
     runs = [b for b in (hist.read_text(encoding="utf-8", errors="replace").split("\n\n") if hist.is_file() else [])
             if b.startswith("Agent OS update")][-3:]
@@ -1933,62 +2676,96 @@ def improve(cfg: dict) -> int:
         merged = [(t, at) for t, at in con.execute(
             "select t.task, max(e.at) from tasks t join events e on e.task = t.id where t.state = 'COMPLETED' and "
             "e.state = 'COMPLETED' and (e.detail like 'fast-forwarded%' or e.detail like 'merged%') group by t.id")
-            if (t or "").startswith(SELF_FIX)]
+            if (t or "").startswith((SELF_FIX, OLD_FIX))]
         fixed = lambda text, last: any(repr(text) in t and at > last for t, at in merged)  # noqa: E731
-        jobs, seen = collections.Counter(), {}
-        for error, sample, at in q("select error, input, created from jobs where state = 'failed' "
-                                   "and created >= datetime('now', 'localtime', ?) order by created"):
-            error = re.sub(r"^\[[^\]]*\]\s+FAILED\s+", "", error or "")[:160]  # a task id prefix makes each one unique
-            jobs[error] += 1
-            seen[error] = (sample or "", at)  # the newest
-        for error, n in jobs.most_common(5):
-            if not fixed(error, (last := seen[error])[1]):
-                add(f"{n} HyperDesk job(s) failed", f"{error}\ne.g. {last[0][:160]!r}", "" if NOT_CODE.search(error)
-                    else f"HyperDesk jobs failed {n} time(s) this week with: {error!r} (e.g. on {last[0][:160]!r}). "
-                    "Find the cause and fix it, with a unit test that reproduces it.")
+        # The code changed after a group's newest failure and it has not happened since (2026-11-10: a cause fixed by
+        # hand at 23:22, two minutes after its last entry, would have kept its Fix for a week): left out, and back by
+        # itself if it recurs. Dropped before the cut to the biggest few, so an old group never hides a new one.
+        changed = code_changed()
+        fresh = lambda groups, newest, top: [(k, n) for k, n in groups.most_common()  # noqa: E731
+                                             if newest[k][0] >= changed and not fixed(k, newest[k][0])][:top]
         errlog, cut = ROOT / "logs" / "hyperdesk-errors.txt", con.execute(
             "select datetime('now', 'localtime', ?)", (since,)).fetchone()[0]
-        crashes, newest = collections.Counter(), {}
+        crashes, newest, job_trace = collections.Counter(), {}, {}
         for entry in re.split(r"^=== ", errlog.read_text(encoding="utf-8", errors="replace")
                               if errlog.is_file() else "", flags=re.M)[1:]:  # "=== <at> <where>\n<traceback>"
             head, _, trace = entry.partition("\n")
-            if head[:19] >= cut and (trace := trace.strip()):
-                crash = trace.splitlines()[-1][:200]  # ponytail: grouped by the exception line; one with ids never groups
+            if head[:19] >= cut and trace.strip():
+                # ponytail: grouped by the exception line; one with ids never groups
+                crash, place = trace.strip().splitlines()[-1][:200], head[20:].strip()
+                if place.startswith("job "):  # HyperDesk logs a failed job's traceback: evidence for that job's
+                    job_trace[crash] = trace  # finding below, never a second finding next to it
+                    continue
                 crashes[crash] += 1
-                newest[crash] = (head[:19], head[20:].strip(), trace[-500:])
-        for crash, n in crashes.most_common(3):
-            last, place, trace = newest[crash]
-            if n > 1 and not fixed(crash, last):  # once can be a fluke; again is a bug
-                add(f"HyperDesk's server failed {n} times ({place})", trace,
-                    f"HyperDesk's server (hyperdesk.pyw) logged this error {n} times this week, last in {place}: "
-                    f"{crash!r}. Traceback:\n{trace}\nFind the cause and fix it, with a unit test that reproduces it.")
-        if (crashlog := ROOT / "logs" / "hyperdesk-crash.txt").is_file():  # deleted by the next start that works
-            trace = crashlog.read_text(encoding="utf-8", errors="replace").strip()[-700:]
-            add("HyperDesk could not start", trace + "\nHome Base can undo the last applied update.",
-                f"HyperDesk (hyperdesk.pyw) fails to start with:\n{trace}\nFind the cause and fix it, with a unit test "
-                "that reproduces it.")
+                newest[crash] = (head[:19], place, trace)
+        jobs, seen = collections.Counter(), {}  # seen: the newest time, and the first example (the task text stays)
+        for error, sample, at in q("select error, input, created from jobs where state = 'failed' "
+                                   "and created >= datetime('now', 'localtime', ?) order by created, rowid"):
+            error = re.sub(r"^\[[^\]]*\]\s+FAILED\s+", "", error or "")[:160]  # a task id prefix makes each one unique
+            jobs[error] += 1
+            seen[error] = (at, seen[error][1] if error in seen else (sample or "")[:160])
+        for error, n in fresh(jobs, seen, 5):
+            sample = seen[error][1]  # the ledger keeps "Type: message"; the log's line may carry the module before it
+            text, at = trace_evidence(next((t for line, t in job_trace.items() if error and error in line), ""))
+            add(f"{n} HyperDesk job(s) failed",
+                "\n".join(filter(None, (error, f"e.g. {sample!r}", text, pip_hint(error)))),
+                "" if NOT_CODE.search(error) else f"HyperDesk jobs failed{f' at {at}' if at else ''} with: {error!r} "
+                f"(e.g. on {sample!r}). " + (f"Traceback:\n{text}\n" if text else "") + FIX_IT)
+        for crash, n in fresh(crashes, newest, 3):
+            _, place, trace = newest[crash]
+            if n < 2:  # once can be a fluke; again is a bug
+                continue
+            text, at = trace_evidence(trace)
+            where, missing, hint = f" at {at}" if at else "", pip_hint(crash), ""
+            if place.split(" ")[0] == "page":  # the page's own error (/api/clienterror), whatever view was open
+                kind, task = "page", (
+                    f"the HyperDesk page raised this JavaScript error{where}: {crash!r}. Stack, innermost first:\n"
+                    f"{text}\nFind the cause and fix it. tests\\hyperdesk_page.test.js runs the page's script against "
+                    "a fake DOM: add the case there if it can show it.")
+            else:
+                if not at and "UnicodeDecodeError" in crash and re.search(
+                        r'subprocess\.py", line \d+, in _readerthread', trace):
+                    hint = READER_HINT
+                thread = re.sub(r"Thread-\d+ *", "", place)  # a thread's serial name differs every time: title only
+                kind, task = "server", (f"HyperDesk's server logged this error{where} ({thread}): {crash!r}. "
+                                        f"{hint and hint + ' '}Traceback:\n{text}\n{FIX_IT}")
+            add(f"HyperDesk's {kind} failed {n} times ({at or place})", "\n".join(filter(None, (text, hint, missing))),
+                "" if missing else task)
+        for name, what, note, lead, rule in (  # each note is deleted by the next run that works
+                ("hyperdesk-crash.txt", "HyperDesk could not start", "Home Base can undo the last applied update.",
+                 "HyperDesk fails to start", ""),
+                ("agent-os-crash.txt", "The last scheduled run crashed", "System, Update now runs it again.",
+                 "the scheduled run (agent_os.py update under pythonw, no window) crashed",
+                 " Do not run the update itself: it changes installed tools.")):
+            if (note_file := ROOT / "logs" / name).is_file():
+                text, at = trace_evidence(note_file.read_text(encoding="utf-8", errors="replace"))
+                missing = pip_hint(text[text.rfind("\n") + 1:])
+                add(what, "\n".join(filter(None, (text, note, missing))), "" if missing else
+                    f"{lead}{f' at {at}' if at else ''} with:\n{text}\n{FIX_IT}{rule}")
         failed, limits, last_call = collections.Counter(), collections.Counter(), {}
         for agent, error, at in q("select agent, error, at from calls where ok = 0 and "
-                                  "at >= datetime('now', 'localtime', ?) order by at"):
+                                  "at >= datetime('now', 'localtime', ?) order by at, rowid"):
             if "daily cap" in error:
                 continue
             if m := LIMIT_ERROR.search(error):
                 limits[(agent, m.group(0).lower())] += 1
-            else:  # one log file per call: group without it
-                key = (agent, re.sub(r"\s*\(full output: [^)]*\)", "", error)[-200:].strip())
+            else:  # one log file per call: group without it; as for jobs, the newest time and the first one's text
+                whole = re.sub(r"\s*\(full output: [^)]*\)", "", error).strip()
+                key = (agent, whole[-200:].strip())
                 failed[key] += 1
-                last_call[key] = at  # the newest
+                last_call[key] = (at, last_call[key][1] if key in last_call else whole[-1500:])
         if limits:  # the vendor's quota, not a bug: nothing to fix in code
             add(f"{sum(limits.values())} cloud call(s) hit a vendor limit", "\n".join(
                 f"- {agent} x{n}: {e[:160]}" for (agent, e), n in limits.most_common(4)) + "\nThe free cloud tier "
                 "([free]) takes answers when Claude is out; tasks wait for the reset.")
         for (agent, error), n in failed.most_common(4):
-            if fixed(error, last_call[(agent, error)]):
+            at, whole = last_call[(agent, error)]
+            if fixed(error, at):
                 continue
-            add(f"{n} failed {agent} call(s)", error, "" if NOT_CODE.search(error) else
-                f"{agent} calls failed {n} time(s) this week with: {error!r}. Find the cause and fix it, with a "
-                "unit test that reproduces it. The ledger's calls table has the full error, which names the full "
-                "output in logs\\agents: read that first.")
+            # the stored error goes in the task itself: the worktree a model works in has no logs or state folder
+            add(f"{n} failed {agent} call(s)", "\n".join(filter(None, (error, pip_hint(error)))),
+                "" if NOT_CODE.search(error) else f"{agent} calls failed with: {error!r}. "
+                + (f"The whole error:\n{whole}\n" if len(whole) > len(error) else "") + FIX_IT)
         again = q("select input, group_concat(route, ' then ') from (select input, route, coalesce(thread, id) t from "
                   "jobs where kind = 'answer' and created >= datetime('now', 'localtime', ?) order by created) "
                   "group by t, input having count(*) > 1 limit 12")
@@ -2009,21 +2786,20 @@ def improve(cfg: dict) -> int:
             add(f"{spent[0]} Claude answers ({spent[1] // 1000}K input tokens) could have been free",
                 f"The free cloud tier is off ({why}). " + ("Start OmniRoute (Services) before asking." if "not running"
                 in why else "Set it up: config.toml [free], then Apps & APIs in HyperDesk."))
-        stale = con.execute(f"select id, state from tasks where (state in ({','.join('?' * len(BUSY_STATES))}) or "
-                            "state = 'FAILED' and worktree is not null) and created < datetime('now', 'localtime', ?) "
-                            "order by id", (*BUSY_STATES, f"-{STALE_HOURS} hours")).fetchall()
-        if stale:  # Ben's to discard: nothing runs them any more, and a failed one keeps its worktree for a look
+        if stale := stale_tasks(con):  # one click discards them all, once Ben has read which (a delete is his to make)
             add(f"{len(stale)} stale task(s)", "\n".join(f"agent-os rollback {i}   ({s})" for i, s in stale[:10]) +
-                "\nEach removes that task's worktree and branch; the repo is untouched.")
+                "\nEach removes that task's worktree and branch; the repo is untouched.",
+                actions=[{"label": "Discard them", "do": "rollback", "task": "stale",
+                          "only": ",".join(i for i, _ in stale), "confirm":
+                          f"Discard {len(stale)} stale task(s)?\n" + "\n".join(f"{i} ({s})" for i, s in stale)
+                          + "\nEach one's worktree and branch are removed. The repo is untouched."}])
     lines = [f"# Agent OS: improve  {now()}  (last {IMPROVE_DAYS} days, no model calls)", ""]
     for f in found or [{"what": "Nothing to improve: tests pass, no failures or re-asks this week.", "evidence": "",
                         "task": ""}]:
         lines += [f"## {f['what']}", f["evidence"], *([f"Task: {f['task']}"] if f["task"] else []), ""]
     print("\n".join(lines))
-    for path, text in ((ROOT / "logs" / "improve.md", "\n".join(lines)),
-                       (ROOT / "state" / "improve.json", json.dumps({"at": now(), "found": found}))):
-        path.parent.mkdir(exist_ok=True)
-        path.write_text(text, encoding="utf-8")
+    write_atomic(ROOT / "logs" / "improve.md", "\n".join(lines))
+    write_atomic(ROOT / "state" / "improve.json", json.dumps({"at": now(), "found": found}))
     return 0
 
 
@@ -2032,7 +2808,9 @@ def main(argv: list[str] | None = None) -> int:
     sub = ap.add_subparsers(dest="cmd", required=True)
     sub.add_parser("doctor", help="check every tool the controller depends on; writes logs\\doctor.txt")
     sub.add_parser("install", help="install the missing agent CLIs and Graphify (user scope); writes install-manifest.json")
-    sub.add_parser("smoke", help="one tiny schema-checked request per tier (local, claude, codex); writes logs\\smoke.txt")
+    sub.add_parser("smoke", help="one tiny schema-checked request per tier (local, claude, codex); writes logs\\smoke.txt"
+                   ).add_argument("--no-paid", action="store_true", help="test self-repair instead: free tier, opencode "
+                                  "on it and on this PC, local review; no Claude or Codex call; writes logs\\selftest.txt")
     c = sub.add_parser("context", help="print the evidence an agent would get for a task (runs the repo's tests)")
     c.add_argument("task")
     c.add_argument("--repo", type=Path, default=Path.cwd())
@@ -2051,11 +2829,15 @@ def main(argv: list[str] | None = None) -> int:
     q.add_argument("question")
     q.add_argument("--show-browser", action="store_true", help="show the browser window instead of running it hidden")
     for name, text in (("merge", "apply a task AWAITING_APPROVAL to the repo (fast-forward, else a tested merge), "
-                                 "then remove its worktree"),
-                       ("rollback", "discard a task: remove its worktree and branch; the repo is untouched"),
+                                 "then remove its worktree; 'abort': put back an update or undo that stopped halfway"),
+                       ("rollback", "discard a task: remove its worktree and branch; the repo is untouched; "
+                                    "'stale': every task the self-check lists as stale"),
                        ("undo", "undo an applied task with new commits that revert its own; 'last': the newest applied"),
                        ("inspect", "everything recorded for one task, including the context its agents got")):
-        sub.add_parser(name, help=text).add_argument("task", help="task id, any unique part of it, or 'last'")
+        p = sub.add_parser(name, help=text)
+        p.add_argument("task", help="task id, any unique part of it, or 'last'")
+        if name == "rollback":
+            p.add_argument("--only", default="", help="with 'stale': only these comma-separated task ids")
     sub.add_parser("update", help="update the agent tools to their newest release at least 7 days old, check, roll "
                    "back on failure; writes logs\\update.txt").add_argument("--check", action="store_true",
                                                                              help="only show what would change")
@@ -2094,8 +2876,12 @@ def main(argv: list[str] | None = None) -> int:
         cfg = load_config()
         cfg["agents"]["implementer"] = args.agent or cfg["agents"]["implementer"]
         return run_task(cfg, args.task, args.repo, args.level, args.no_paid)
+    if args.cmd == "merge" and args.task == "abort":
+        return merge_abort()
     if args.cmd in ("merge", "rollback", "undo", "inspect", "status", "history", "usage"):
         with contextlib.closing(ledger()) as con:
+            if args.cmd == "rollback" and args.task == "stale":
+                return rollback_stale(con, args.only)
             if args.cmd == "status":
                 show_status(con, load_config())
             elif args.cmd == "history":
@@ -2114,10 +2900,21 @@ def main(argv: list[str] | None = None) -> int:
             else:
                 return {"merge": merge_task, "rollback": rollback_task, "undo": undo_task}[args.cmd](con, task_id)
         return 0
-    return {"doctor": doctor, "smoke": smoke, "bench": bench}[args.cmd](load_config())
+    if args.cmd == "smoke":
+        return smoke(load_config(), args.no_paid)
+    return {"doctor": doctor, "bench": bench}[args.cmd](load_config())
+
+
+def crashed(kind, err, tb) -> None:
+    """The script's excepthook under pythonw, which has no stderr: what stopped a scheduled run would vanish (no
+    update was logged on 2026-11-05 and nothing says why). Keep the traceback where the self-check lists it."""
+    with contextlib.suppress(OSError):
+        write_atomic(ROOT / "logs" / "agent-os-crash.txt", "".join(traceback.format_exception(kind, err, tb)))
 
 
 if __name__ == "__main__":
+    if sys.stderr is None:  # pythonw: the scheduled update
+        sys.excepthook = crashed
     if sys.stdout:  # None under pythonw (scheduled update): print() then writes nothing, reports still go to logs\
         sys.stdout.reconfigure(errors="replace")  # an odd character in a tool's output must not crash the report
     sys.exit(main())

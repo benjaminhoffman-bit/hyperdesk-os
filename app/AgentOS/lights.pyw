@@ -2,12 +2,15 @@
 
 Needs OpenRGB (openrgb.org) with its SDK server on 127.0.0.1:6742; speaks the SDK's protocol 0, its oldest and simplest
 layout (OpenRGBSDK.md). Without [share] in config.toml it starts the portable OpenRGB in ..\\workspace\\openrgb hidden
-(its settings in its config folder) unless a server already answers, and stops it when the window closes; the shared
-build only connects. Needs no admin and changes no Windows setting. A board, fans or GPU OpenRGB does not support yet
-stay with their vendor's app and show up here by themselves once it does.
+(its settings in its config folder) unless a server already answers, and stops it when the window closes, along with
+one an earlier Lights left running when it was ended without closing; the shared build only connects. Needs no admin
+and changes no Windows setting. A board, fans or GPU OpenRGB does not support yet stay with their vendor's app and show
+up here by themselves once it does.
 """
 import contextlib
 import ctypes
+import json
+import os
 import socket
 import struct
 import subprocess
@@ -68,8 +71,8 @@ def controller(blob: bytes) -> tuple[str, int]:
 
 
 def start_server() -> subprocess.Popen | None:
-    """OpenRGB's server, hidden, on 127.0.0.1 only. None when one already answers (that one is not ours to stop) or in
-    the shared build, which never launches an exe: it connects to the OpenRGB the user runs."""
+    """OpenRGB's server, hidden, on 127.0.0.1 only. None when one already answers (stop_server decides on close whether
+    that one is ours) or in the shared build, which never launches an exe: it connects to the OpenRGB the user runs."""
     if "share" in hb.a.load_config():
         return None
     with contextlib.suppress(OSError):
@@ -79,6 +82,34 @@ def start_server() -> subprocess.Popen | None:
     config.mkdir(exist_ok=True)
     return subprocess.Popen([str(OPENRGB), "--server", "--server-host", HOST, "--server-port", str(PORT),
                              "--noautoconnect", "--config", str(config)], cwd=OPENRGB.parent, creationflags=hb.HIDDEN)
+
+
+def strays(procs: list[dict]) -> list[int]:
+    """Pids of servers a Lights started and never stopped: our portable exe, run with --server, whose Lights is gone.
+    The server of another Lights window that is still open, the same app opened by hand (no --server) and any other
+    OpenRGB install are not ours to stop."""
+    lights = {p["ProcessId"] for p in procs if "lights.pyw" in (p["CommandLine"] or "").lower()} - {os.getpid()}
+    return [p["ProcessId"] for p in procs if (p["ExecutablePath"] or "").lower() == str(OPENRGB).lower()
+            and "--server" in (p["CommandLine"] or "") and p["ParentProcessId"] not in lights]
+
+
+def stop_server(proc: subprocess.Popen | None) -> None:
+    """The server runs only while Lights is open: on close, end the one this Lights started. If it started none
+    because one already answered, end that one when it is a stray of ours. 2026-11-11: "Stop all AI" and Game Mode end
+    Lights without close(), the server kept running, and every later Lights connected to it and left it running too.
+    The shared build only connects, so it stops nothing."""
+    if proc:
+        proc.terminate()
+    elif "share" not in hb.a.load_config():
+        ps = ("[Console]::OutputEncoding = [Text.Encoding]::UTF8; Get-CimInstance Win32_Process -Filter "
+              "'Name=''OpenRGB.exe'' OR Name LIKE ''python%''' | Select-Object ProcessId,ParentProcessId,"
+              "ExecutablePath,CommandLine | ConvertTo-Json -Compress")
+        with contextlib.suppress(OSError, subprocess.TimeoutExpired, ValueError, TypeError, KeyError):
+            found = json.loads(subprocess.run(["powershell", "-NoProfile", "-Command", ps], capture_output=True,
+                                              encoding="utf-8", errors="replace", timeout=30,
+                                              creationflags=hb.HIDDEN).stdout)
+            for pid in strays(found if isinstance(found, list) else [found]):
+                hb.a.kill_tree(pid)
 
 
 class Client:
@@ -140,7 +171,7 @@ class Lights(tk.Tk):
                     lightcolor=hb.NEON, darkcolor=hb.NEON_DIM)
         self.title("HyperDesk Lights")
         with contextlib.suppress(tk.TclError):
-            self.iconbitmap(default=str(ASSETS / "hyperdesk.ico"))
+            self.iconbitmap(default=str(ASSETS / "hyperdesk-v2.ico"))
         self.configure(padx=hb.px(18), pady=hb.px(14))
         self.minsize(hb.px(460), 0)
         self.color, self.client, self.rows, self.proc = hb.NEON, None, [], None
@@ -246,9 +277,8 @@ class Lights(tk.Tk):
     def close(self) -> None:
         with contextlib.suppress(OSError, AttributeError):
             self.client.sock.close()
-        if self.proc:  # only the server we started; lights keep their last color
-            self.proc.terminate()
-        self.destroy()
+        self.destroy()  # the window first: looking for a stray server takes about a second
+        stop_server(self.proc)  # lights keep their last color
 
 
 if __name__ == "__main__":

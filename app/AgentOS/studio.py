@@ -33,7 +33,16 @@ def write(rid, value):
     path = folder(rid) / 'recording.json'
     temp = path.with_suffix('.tmp')
     temp.write_text(json.dumps(value, ensure_ascii=False), encoding='utf-8')
-    temp.replace(path)
+    # 2026-11-11: Windows refuses the swap while another process has the file open, and HyperDesk's 4 s poll reads it
+    # while an edit writes its progress about 100 times; one refusal used to end the edit as failed. Up to 1 s of tries.
+    for attempt in range(20):
+        try:
+            temp.replace(path)
+            return
+        except PermissionError:
+            if attempt == 19:
+                raise
+            time.sleep(.05)
 
 
 def brief(raw):

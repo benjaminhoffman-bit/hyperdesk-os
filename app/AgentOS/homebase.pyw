@@ -31,6 +31,11 @@ def crashed(kind, err, tb) -> None:
     with contextlib.suppress(OSError):
         log.parent.mkdir(exist_ok=True)
         log.write_text(text, encoding="utf-8")
+    with contextlib.suppress(Exception):  # git only (2026-11-11): the files of the last start that worked, on a Yes
+        sys.path.insert(0, str(HERE))
+        import lastgood
+        if lastgood.offer(HERE, text, app.name):
+            return
     messagebox.showerror(f"{app.name} could not start", f"{text[-1500:]}\nSaved in {log}")
 
 
@@ -38,6 +43,7 @@ if sys.stderr is None:  # pythonw (the shortcuts); Game Mode and Lights import t
     sys.excepthook = crashed
 sys.path.insert(0, str(HERE))
 import agent_os as a  # noqa: E402
+import lastgood  # noqa: E402
 
 LOCALAI = a.ROOT.parent
 PY = Path(sys.executable).with_name("python.exe")  # console Python for agent-os commands, even when we are pythonw
@@ -70,7 +76,7 @@ def snapshot(cfg: dict) -> dict:
     game = a.game_running(cfg)  # while one runs, no nvidia-smi or schtasks: polling them stutters the game
     code, gpu = (0, "not read while a game runs") if game else a.run(
         ["nvidia-smi", "--query-gpu=name,memory.free,memory.total", "--format=csv,noheader,nounits"])
-    s = {"gpu": gpu if code == 0 else "no reading", "game": game, "crash": "",
+    s = {"gpu": gpu if code == 0 else "no reading", "game": game, "crash": "", "ledger": "",
          "services": {name: a.port_open(port) for name, (port, _, _) in SERVICES.items()}}
     try:
         s["ollama"] = a.get_json(cfg["ollama"]["url"] + "/api/version")["version"]
@@ -86,12 +92,20 @@ def snapshot(cfg: dict) -> dict:
             s["usage"] = capture(a.show_usage, con, 14)
     except sqlite3.Error as e:  # a damaged ledger: services and the rest still show, so they can still be started
         s["tasks"], s["calls"], s["usage"] = [], "?", f"Ledger unreadable ({e}). See HEALTH: state-db."
+        s["ledger"] = str(e)
     log = a.ROOT / "logs" / "update.txt"
     s["update_log"] = log.read_text(encoding="utf-8") if log.exists() else "No update has run yet."
     s["schedule"] = "Daily update task: not read while a game runs" if game else schedule_info()
     with contextlib.suppress(OSError):  # hyperdesk.pyw writes it when it cannot start and deletes it after a good start
         text = (a.ROOT / "logs" / "hyperdesk-crash.txt").read_text(encoding="utf-8", errors="replace").strip()
         s["crash"] = (text.splitlines() or ["no detail in the file"])[-1]
+    if not s["crash"]:  # a syntax error stops Python before hyperdesk.pyw's own crash hook exists: no note, no box,
+        try:            # the shortcut just does nothing. ponytail: compiles ~0.2 MB per refresh (about 40 ms, in the worker)
+            compile((a.ROOT / "hyperdesk.pyw").read_text(encoding="utf-8"), "hyperdesk.pyw", "exec")
+        except (SyntaxError, ValueError) as e:
+            s["crash"] = f"hyperdesk.pyw cannot run: {e}"
+        except OSError:
+            pass  # not there to read: the health checks say so
     return s
 
 
@@ -224,7 +238,7 @@ class HomeBase(tk.Tk):
         theme(self)
         self.title("HyperDesk Home Base")
         with contextlib.suppress(tk.TclError):  # the SILVADES HyperDesk icon in the title bar and taskbar
-            self.iconbitmap(default=str(a.ROOT / "assets" / "hyperdesk.ico"))
+            self.iconbitmap(default=str(a.ROOT / "assets" / "hyperdesk-v2.ico"))
         self.geometry("%dx%d" % px(1200, 780))
         self.minsize(*px(900, 600))
         self.cfg = a.load_config()
@@ -306,7 +320,10 @@ class HomeBase(tk.Tk):
         shared = "share" in self.cfg  # the shared build: no updates (a newer zip does that), tasks or usage; plain overview
         if not shared:
             ttk.Button(self.crash, text="Undo last update", command=self.undo_last).pack(side="right")  # first: it stays
-        self.crash_text = ttk.Label(self.crash, foreground=COLORS[a.FAIL], wraplength=px(860))
+            # 2026-11-11: what Undo cannot reach (a session's edit, a typo in config.toml): the last start that worked
+            ttk.Button(self.crash, text="Put back last good start", command=self.put_back).pack(side="right", padx=px(6))
+        self.ledger_copy = ttk.Button(self.crash, text="Use the last good copy", command=self.use_ledger_copy)  # show() packs it
+        self.crash_text = ttk.Label(self.crash, foreground=COLORS[a.FAIL], wraplength=px(700))
         self.crash_text.pack(side="left")
         tk.Label(top, text="HYPERDESK", bg=VOID, fg=NEON, font=FONTS["disp"]).pack(side="left", padx=px(0, 14))
         self.headline = tk.Label(top, text="Checking health…", bg=VOID, fg=MUTED, font=(FONTS["disp"][0], 13))
@@ -401,10 +418,17 @@ class HomeBase(tk.Tk):
             self.background(work, self.show)
 
     def show(self, s: dict) -> None:
-        if s["crash"]:  # the recovery console: HyperDesk did not start
+        if s["ledger"] and "share" not in self.cfg:  # a damaged ledger stops HyperDesk too: its daily copy first
+            self.crash_text.configure(text=f"The ledger (state\\agent_os.db) cannot be read: {s['ledger']}\nThe damaged "
+                                           "file is kept beside the copy, never deleted. Then open HyperDesk again.")
+            self.ledger_copy.pack(side="right", padx=px(6))
+            self.crash.pack(fill="x", after=self.top)
+        elif s["crash"]:  # the recovery console: HyperDesk did not start
             log = a.ROOT / "logs" / "hyperdesk-crash.txt"
-            fix = "run Install.cmd from the HyperDesk OS zip again" if "share" in self.cfg else "undo"
+            fix = ("run Install.cmd from the HyperDesk OS zip again" if "share" in self.cfg else
+                   "Undo last update if one was just applied, else Put back last good start")
             self.crash_text.configure(text=f"HyperDesk could not start: {s['crash']}\n{log}  ({fix}, then open it again)")
+            self.ledger_copy.pack_forget()
             self.crash.pack(fill="x", after=self.top)
         else:
             self.crash.pack_forget()
@@ -573,6 +597,24 @@ class HomeBase(tk.Tk):
                                 "one will not fix this. The log named above shows what stopped it.")
         else:
             self.undo(task_id)  # a good start of HyperDesk then deletes the crash file, and this banner goes
+
+    def put_back(self) -> None:
+        """The other recovery button: the files of the last start that worked (lastgood.py: git only, no model)."""
+        at = lastgood.when(a.ROOT)
+        if not at:
+            messagebox.showinfo("Put back last good start", "No good start has been saved yet, so there is nothing "
+                                "to put back. HyperDesk saves one each time it starts.")
+        elif messagebox.askyesno("Put back last good start", f"Put back the files from the last start that worked "
+                                 f"({at})?\n\nYour current files are saved first, and nothing is deleted."):
+            messagebox.showinfo("Put back last good start", lastgood.restore(a.ROOT)[1])
+            self.refresh()
+
+    def use_ledger_copy(self) -> None:
+        """A damaged ledger: put the daily copy (the update makes it after an integrity check) in its place."""
+        if messagebox.askyesno("Use the last good copy", "Replace the damaged ledger with its last daily copy?\n\nThe "
+                               "damaged file is renamed and kept. Conversations and tasks since that copy are not in it."):
+            messagebox.showinfo("Use the last good copy", a.restore_ledger())
+            self.refresh()
 
     def rollback(self) -> None:
         task_id = self.selected(self.tasks, "task")

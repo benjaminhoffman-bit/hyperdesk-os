@@ -14,6 +14,11 @@ WINDOWS = (7, 28, 90)
 MAX_VIDEOS = 300
 PLATFORMS = {"youtube": "YouTube", "instagram": "Instagram", "tiktok": "TikTok"}
 DAILY_METRICS = {"youtube": "views", "instagram": "views", "tiktok": "views_total"}
+# 2026-11-11: TikTok's saved total carries today's date, Instagram's newest day is yesterday and YouTube's is two or
+# three days back. With one end date for all, YouTube and Instagram never had a complete window, so their comparison
+# never showed. Each channel's window now ends on its own newest day, as each video's does. Over a week behind is a
+# source that stopped, not one that lags: it stays in the newest window, where its days show as missing.
+LAG = dt.timedelta(days=7)
 
 
 def _number(value):
@@ -67,21 +72,25 @@ def _snapshot_gain(points, start, end):
     return last - first if first is not None and last is not None and last >= first else None
 
 
-def _channels(db, start, end, previous_start, previous_end):
+def _channels(db, *newest):
+    """newest: start, end, previous_start, previous_end of the window that ends on the newest saved day of all."""
     metrics = {}
     for date, platform, account, metric, value in db.execute(
             "SELECT date, platform, account, metric, value FROM account_day "
             "WHERE platform IN ('youtube','instagram','tiktok') AND date>=? AND date<=?",
-            (str(previous_start - dt.timedelta(days=1)), str(end))):
+            (str(newest[2] - LAG - dt.timedelta(days=1)), str(newest[1]))):
         day, value = _date(date), _number(value)
         if day and value is not None:
             metrics.setdefault((platform, account), {}).setdefault(metric, {})[day] = value
     channels = []
     for (platform, account), account_metrics in sorted(metrics.items()):
         primary = account_metrics.get(DAILY_METRICS[platform], {})
+        latest = max(primary) if primary else None
+        lag = newest[1] - latest if latest and newest[1] - latest <= LAG else dt.timedelta(0)
+        start, end, previous_start, previous_end = (day - lag for day in newest)  # this channel's own window (see LAG)
         current = {d: v for d, v in primary.items() if start <= d <= end}
         previous = {d: v for d, v in primary.items() if previous_start <= d <= previous_end}
-        notes = []
+        notes = [f"This window ends on {end}, the latest day this channel has reported."] if lag else []
         if platform == "tiktok":
             views = _snapshot_gain(primary, start, end)
             previous_views = _snapshot_gain(primary, previous_start, previous_end)
@@ -103,7 +112,6 @@ def _channels(db, start, end, previous_start, previous_end):
             coverage_days = len(current)
             if platform == "instagram":
                 notes.append("Instagram channel views include all account content, including feed posts.")
-        latest = max(primary) if primary else None
         if coverage_days < (end - start).days + 1:
             notes.append(f"{coverage_days} observed days in this window; missing days are not filled with zero.")
         if latest and latest < end:
