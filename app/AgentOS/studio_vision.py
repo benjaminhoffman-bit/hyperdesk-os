@@ -99,8 +99,8 @@ def fits(duration):
     if duration > MAX_SECONDS:
         minutes, seconds = divmod(math.ceil(duration), 60)
         raise ValueError(f'Visual review reads takes up to 15 minutes; this one is {minutes}:{seconds:02} long. Your '
-                         'original is saved. Turn off "Understand what happens on screen", then press "Use current '
-                         'brief & edit" for a speech-only edit.')
+                         'original is saved. Press Create edit again and untick "Watch what happens on '
+                         'screen" for an edit that goes by your words only.')
 
 
 def observe(cfg, source, duration, rows, brief, path, command, cancelled, status, rid):

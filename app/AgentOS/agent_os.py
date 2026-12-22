@@ -159,10 +159,27 @@ def get_json(url: str, timeout: float = 3):
         return json.load(r)
 
 
+class _Process(ctypes.Structure):  # PROCESSENTRY32W
+    _fields_ = [("size", ctypes.c_ulong), ("usage", ctypes.c_ulong), ("pid", ctypes.c_ulong), ("heap", ctypes.c_size_t),
+                ("module", ctypes.c_ulong), ("threads", ctypes.c_ulong), ("parent", ctypes.c_ulong),
+                ("priority", ctypes.c_long), ("flags", ctypes.c_ulong), ("name", ctypes.c_wchar * 260)]
+
+
 def running_processes() -> list[str]:
-    """Lower-case image names of every running process. Uses tasklist, so Windows only."""
-    code, out = run(["tasklist", "/fo", "csv", "/nh"])
-    return [row[0].lower() for row in csv.reader(io.StringIO(out)) if row] if code == 0 else []
+    """Lower-case image names of every running process. Windows' own snapshot: `tasklist` took a second on each of
+    HyperDesk's 4-second polls, and on its first answer, which the whole window waits for."""
+    kernel = ctypes.WinDLL("kernel32")
+    kernel.CreateToolhelp32Snapshot.restype = ctypes.c_void_p
+    handle = ctypes.c_void_p(kernel.CreateToolhelp32Snapshot(2, 0))  # 2: processes
+    entry, names = _Process(size=ctypes.sizeof(_Process)), []
+    try:
+        more = kernel.Process32FirstW(handle, ctypes.byref(entry))
+        while more:
+            names.append(entry.name.lower())
+            more = kernel.Process32NextW(handle, ctypes.byref(entry))
+    finally:
+        kernel.CloseHandle(handle)
+    return names
 
 
 def game_running(cfg: dict, names: list[str] | None = None) -> str:
@@ -251,7 +268,7 @@ def free_unavailable(cfg: dict) -> str:
     if not free.get("url") or not free.get("model"):
         return "no [free] url and model in config.toml"
     if not FREE_KEY.is_file():
-        return "no API key saved (Apps & APIs, Free cloud)"
+        return "no API key saved (Settings, Connections)"
     host = urllib.parse.urlsplit(free["url"])
     if host.hostname in ("127.0.0.1", "localhost") and not port_open(host.port or 80):
         return "OmniRoute is not running"
@@ -800,22 +817,24 @@ def check_ollama(cfg: dict):
     try:
         version = get_json(f"{url}/api/version")["version"]
         have = {m["name"].removesuffix(":latest") for m in get_json(f"{url}/api/tags")["models"]}
-    except (OSError, ValueError, KeyError) as e:
-        return WARN, f"not answering at {url} ({e})", "Start Ollama from the Start menu. The local tier is skipped until then."
+    except (OSError, ValueError, KeyError):
+        return (WARN, f"not running (no answer at {url})", "Press Start it, or open Ollama from the Start menu. Until then the "
+                "AI on this PC can't answer.")
     missing = [a for a in cfg["ollama"]["aliases"] if a not in have]
     if missing and "share" in cfg:  # the shared build has no modelfiles folder: its installer makes the aliases
-        return WARN, f"{version}, missing aliases: {', '.join(missing)}", "Run Install.cmd from the HyperDesk OS zip again: it makes them."
+        return WARN, f"running, but a model is missing: {', '.join(missing)}", "Run Install.cmd from the HyperDesk OS zip again: it brings it back."
     if missing:  # an alias is built from its Modelfile, whose base model is local: `ollama pull` cannot bring it back
         files = ROOT.parent / "modelfiles"
-        return (WARN, f"{version}, missing aliases: {', '.join(missing)}", "  then  ".join(
+        return (WARN, f"running, but these models are missing: {', '.join(missing)}", "  then  ".join(
             f"ollama create {x} -f {files / f'{x}.Modelfile'}" if (files / f"{x}.Modelfile").is_file()
             else f"no {x}.Modelfile in {files}: write one, or take {x} out of config.toml [ollama] aliases" for x in missing))
-    return PASS, f"{version}, aliases ok: {', '.join(cfg['ollama']['aliases'])}", ""
+    return PASS, f"running (Ollama {version}) with {', '.join(cfg['ollama']['aliases'])}", ""
 
 
 def check_ollama_bind(cfg: dict):
     return check_bind(urllib.parse.urlsplit(cfg["ollama"]["url"]).port,
-                      "Set the user env var OLLAMA_HOST=127.0.0.1:11434, then restart Ollama.")
+                      "In Windows search, open \"Edit environment variables for your account\", add OLLAMA_HOST with the value "
+                      "127.0.0.1:11434, then quit Ollama and start it again.")
 
 
 def check_bind(port: int, fix: str):
@@ -832,22 +851,22 @@ def check_bind(port: int, fix: str):
         except OSError:
             pass
     if exposed:
-        return FAIL, f"port {port} answers on {', '.join(exposed)}", fix
-    return PASS, f"port {port} is not reachable on LAN addresses", ""
+        return FAIL, f"other devices on your network can reach it (port {port} on {', '.join(exposed)})", fix
+    return PASS, f"only this PC can reach it (port {port})", ""
 
 
 def check_gpu(cfg: dict):
     code, out = run(["nvidia-smi", "--query-gpu=name,memory.total,memory.used", "--format=csv,noheader,nounits"])
     try:
         name, total, used = [x.strip() for x in first_line(out).split(",")]
-        detail = f"{name}, {int(total) - int(used)} of {int(total)} MiB VRAM free"
+        detail = f"{name}, {(int(total) - int(used)) / 1024:.1f} of {int(total) / 1024:.0f} GB free"
     except ValueError:
         if "share" in cfg:  # a friend's PC may have no NVIDIA card: Ollama runs anyway, as local_unavailable allows
-            return PASS, "no NVIDIA reading: local models run on the CPU or another GPU (slower)", ""
-        return WARN, "nvidia-smi gave no reading", "The local tier needs the NVIDIA driver."
+            return PASS, "no NVIDIA card found: the AI works without one, only slower", ""
+        return WARN, "the graphics card gives no reading", "The AI on this PC needs the NVIDIA driver: install it again from nvidia.com."
     game = game_running(cfg)
-    if game:
-        return WARN, f"{detail}; game running: {game}", "The local tier is skipped while a game runs (measured: VRAM overflow)."
+    if game:  # nothing for anyone to do, so no warning: both at once overflow VRAM, and the AI waits by itself
+        return PASS, f"game running ({game}): the AI on this PC waits until you close it", ""
     return PASS, detail, ""
 
 
@@ -866,14 +885,14 @@ def check_game_guard(cfg: dict):
 def check_disk():
     free_gb = shutil.disk_usage(ROOT).free / 2**30
     if free_gb < 20:
-        return WARN, f"{free_gb:.0f} GB free on {ROOT.anchor}", "Free up space: worktrees and logs live here."
+        return WARN, f"{free_gb:.0f} GB free on {ROOT.anchor}", "Free up some space on this drive: HyperDesk slows down or stops when it is full."
     return PASS, f"{free_gb:.0f} GB free on {ROOT.anchor}", ""
 
 
 def check_claude():
     code, out = run(["claude", "--version"])
     if code != 0:
-        return WARN, "CLI not installed", "agent-os install   then run `claude` once and sign in"
+        return WARN, "not installed", "agent-os install   then press Sign in"
     version = first_line(out)
     code, out = run(["claude", "auth", "status"])
     try:
@@ -881,31 +900,32 @@ def check_claude():
     except (ValueError, AttributeError):
         method = "unknown"
     if code != 0:
-        return WARN, f"{version}, not signed in", "Run `claude` once and sign in with your Claude account."
+        return WARN, f"{version}, not signed in", "Press Sign in (or run `claude` once) and use your Claude account."
     if method not in ("claude.ai", "oauth_token"):
-        return WARN, f"{version}, signed in via {method}", "Agent calls would not use your subscription. Run `claude auth login`."
-    return PASS, f"{version}, subscription sign-in", ""
+        return WARN, f"{version}, signed in via {method}", "It would not use your Claude plan. Run `claude auth login` and pick your Claude account."
+    return PASS, f"signed in with your Claude plan ({version})", ""
 
 
 def check_codex():
     code, out = run(["codex", "--version"])
     if code != 0:
-        return WARN, "CLI not installed", "agent-os install   then run `codex.cmd login`"
+        return WARN, "not installed", "agent-os install   then press Sign in"
     version = first_line(out)
     code, out = run(["codex", "login", "status"])
     if code != 0 or "not logged in" in out.lower():
-        return WARN, f"{version}, not signed in", "Run `codex.cmd login` and sign in with ChatGPT."
+        return WARN, f"{version}, not signed in", "Press Sign in (or run `codex.cmd login`) and use your ChatGPT account."
     if "chatgpt" not in out.lower():
-        return WARN, f"{version}, signed in with an API key", "Agent calls would bill the API. Run `codex.cmd login` and choose ChatGPT."
-    return PASS, f"{version}, ChatGPT sign-in", ""
+        return WARN, f"{version}, signed in with an API key", "It would bill your API key instead of your ChatGPT plan. Run `codex.cmd login` and choose ChatGPT."
+    return PASS, f"signed in with your ChatGPT plan ({version})", ""
 
 
 def check_api_keys():
     found = [k for k in ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "OPENAI_API_KEY", "CODEX_API_KEY") if os.environ.get(k)]
     if found:
-        return (WARN, f"set: {', '.join(found)} (values hidden)",
-                "With these set, the agent CLIs can bill the paid API instead of your subscription.")
-    return PASS, "no paid-API keys in the environment", ""
+        return (WARN, f"Windows holds {', '.join(found)} (values hidden)",
+                "Claude and ChatGPT can bill these keys instead of using your plan. To stop that, open \"Edit environment variables "
+                "for your account\" in Windows search and delete them.")
+    return PASS, "none that could bill you in the background", ""
 
 
 def check_graphify():
@@ -916,7 +936,7 @@ def check_graphify():
 def check_browser():
     package = ROOT.parent / "tools" / "node" / "node_modules" / "@playwright" / "mcp" / "package.json"
     if not package.is_file():
-        return WARN, "Playwright MCP not installed (research falls back to web search and fetch)", "agent-os install"
+        return WARN, "not installed, so research uses plain web search (Playwright MCP)", "agent-os install"
     edge = Path(os.path.expandvars(r"%ProgramFiles(x86)%\Microsoft\Edge\Application\msedge.exe"))
     version = json.loads(package.read_text(encoding="utf-8"))["version"]
     if not edge.is_file():
@@ -938,11 +958,11 @@ def voice_python() -> str:
 def check_voice():
     python = voice_python()
     if not python:
-        return WARN, "Open WebUI's environment not found", "Voice input uses the faster-whisper that Open WebUI brings."
+        return WARN, "the part that turns speech into text is missing", "It comes with Open WebUI: uv tool install open-webui"
     code, out = run([python, "-c", "import faster_whisper; print(faster_whisper.__version__)"], 60)
     if code != 0:
-        return WARN, "faster-whisper not importable", "Reinstall Open WebUI: uv tool install open-webui --force"
-    return PASS, f"faster-whisper {first_line(out)} (on this PC)", ""
+        return WARN, "the part that turns speech into text does not start", "It comes with Open WebUI. Install that again: uv tool install open-webui --force"
+    return PASS, f"works on this PC (faster-whisper {first_line(out)})", ""
 
 
 def check_state_db(db: Path | None = None):
@@ -1012,7 +1032,7 @@ def opencode_version() -> str:
 def check_opencode():
     if version := opencode_version():
         return PASS, version, ""
-    return WARN, "opencode does not run: self-repair (Fix, Improve HyperDesk) cannot run without it", "agent-os install"
+    return WARN, "opencode does not run, so self-repair (Fix, Improve HyperDesk) can't work", "agent-os install"
 
 
 def check_repair_models(cfg: dict):
@@ -1124,7 +1144,7 @@ def check_git_state():
 
     if left := [n for n in ("MERGE_HEAD", "REVERT_HEAD", "index.lock") if left_over(n)]:
         return (FAIL, f"an update stopped halfway: {', '.join(left)} in .git, over 15 minutes old",
-                'System, Improve offers "Put it back". Until then Fix, Apply update and Undo refuse.')
+                'Press "Put it back". Until then HyperDesk can\'t fix, apply or undo a change.')
     return PASS, "no half-applied update", ""
 
 
@@ -1136,15 +1156,15 @@ def check_daily_update():
         days = (datetime.date.today() - datetime.date.fromisoformat(at[0][:10])).days
     except (OSError, TypeError, ValueError):
         at = None
-    fix = f'The scheduled task "{UPDATE_TASK}" is not running: Task Scheduler says why. System, Update now runs one.'
+    fix = f'Press Update tools. If this comes back, look at "{UPDATE_TASK}" in Windows Task Scheduler: it should run every day.'
     if not at:
-        return WARN, "no update has been logged (logs\\update.txt)", fix
+        return WARN, "never run", fix
     return (WARN, f"the last update ran {days} days ago ({at[0]})", fix) if days > 2 else (PASS, f"last run {at[0]}", "")
 
 
 def check_self_repair():
     """What the last Test self-repair (smoke --no-paid) proved about the no-paid chain. No call is made here."""
-    fix = "System, Test self-repair (the free tier and this PC only: no Claude or Codex call)"
+    fix = "Press Test it: a few minutes, only free AI and the AI on this PC."
     try:
         last = json.loads((ROOT / "state" / "selfrepair.json").read_text(encoding="utf-8"))
         at, tested, steps = str(last["at"]), str(last["opencode"]), dict(last["steps"])
@@ -1152,7 +1172,7 @@ def check_self_repair():
         return WARN, "never tested", fix
     if bad := [f"{name} {text}" for name, text in steps.items() if not str(text).startswith(PASS)]:
         if any("VRAM free" in b for b in bad):  # the local step skipped: the cure is free memory, not another click
-            fix = "Close apps that use the GPU (DaVinci Resolve, Bambu Studio, a game), then " + fix
+            fix = "Close apps that use the graphics card (DaVinci Resolve, Bambu Studio, a game). " + fix
         return WARN, f"tested {at}: {'; '.join(bad)}"[:400], fix
     if (now_ := opencode_version()) != tested:  # an update kept without its headless check shows here
         return WARN, f"tested {at} with opencode {tested or '?'}; {now_ or 'none'} is installed now", fix
@@ -1169,6 +1189,7 @@ def desk_port() -> int:
 
 def doctor_checks(cfg: dict) -> list[tuple[str, str, str, str]]:
     """Every check as (name, status, detail, fix). Shared by `doctor` and the home base app."""
+    report = "send logs\\doctor.txt to " + ("benjaminhoffman@silvades.com" if "share" in cfg else "Claude")
     checks = [
         ("python", check_python),
         ("git", check_git),
@@ -1185,10 +1206,10 @@ def doctor_checks(cfg: dict) -> list[tuple[str, str, str, str]]:
         ("graphify", check_graphify),
         ("browser", check_browser),
         ("voice", check_voice),
-        ("free", lambda: (WARN, why, "Optional: config.toml [free], then Apps & APIs in HyperDesk.") if (
+        ("free", lambda: (WARN, why, "Optional: it answers for free when Claude is at its limit.") if (
             why := free_unavailable(cfg)) else (PASS, f"{cfg['free']['model']} at {cfg['free']['url']}", "")),
         ("state-db", check_state_db),
-        ("desk-bind", lambda: check_bind(desk_port(), "Close HyperDesk and send logs\\doctor.txt to Claude: it must bind 127.0.0.1.")),
+        ("desk-bind", lambda: check_bind(desk_port(), f"Close HyperDesk and {report}: it must bind 127.0.0.1.")),
         # 2026-11-11: what self-repair without paid AI and the daily work depend on, none of it checked until now
         ("opencode", check_opencode),
         ("repair-models", lambda: check_repair_models(cfg)),
@@ -1207,7 +1228,7 @@ def doctor_checks(cfg: dict) -> list[tuple[str, str, str, str]]:
         try:
             results.append((name, *check()))
         except Exception as e:  # a doctor that crashes on one check hides the other ten
-            results.append((name, FAIL, f"check crashed: {e!r}", "Send logs\\doctor.txt to Claude."))
+            results.append((name, FAIL, f"the check itself failed: {e!r}", report[0].upper() + report[1:] + "."))
     return results
 
 
@@ -1537,15 +1558,18 @@ def port_open(port: int) -> bool:
         return False
 
 
-def start_ollama() -> None:
-    """Ollama no longer starts at sign-in (Ben, 2026-10-07): opening HyperDesk or Home Base starts it."""
+def start_ollama() -> bool:
+    """Ollama no longer starts at sign-in (Ben, 2026-10-07): opening HyperDesk or Home Base starts it. False: not installed."""
     home = Path(os.environ.get("LOCALAPPDATA", "")) / "Programs" / "Ollama"
     if port_open(11434):
-        return
+        return True
     if (home / "ollama app.exe").exists():
         subprocess.Popen([str(home / "ollama app.exe")], cwd=home)  # not ours: it would hold the install folder open, so uninstall fails
     elif (home / "ollama.exe").exists():  # no tray app: the server alone, hidden, still in its own folder
         subprocess.Popen([str(home / "ollama.exe"), "serve"], cwd=home, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    else:
+        return False
+    return True
 
 
 def present(services: dict) -> dict:
@@ -1646,7 +1670,7 @@ def update(cfg: dict, check_only: bool = False) -> int | None:
         elif u["kind"] == "uv" and (exe := next((Path(e["install-path"]).name for e in uv_receipt(u["pkg"]).get(
                 "entrypoints", []) if Path(e.get("install-path", "")).name.lower() in running_processes()), "")):
             busy = (f"{exe} is running (an open Codex or Claude Code session's MCP server: quit those apps, then "
-                    "System, Update now)")  # 2026-10-06: graphify-mcp locked it
+                    "Settings, Health, Update tools)")  # 2026-10-06: graphify-mcp locked it
         if check_only or busy:
             say(f"{'SKIP' if busy else 'NEW '}  {label} {busy and 'skipped: ' + busy}".rstrip())
             continue
@@ -1797,7 +1821,7 @@ def set_state(con: sqlite3.Connection, task_id: str, state: str, detail: str = "
     print(f"[{task_id}] {state:<17} {detail}", flush=True)
     if state in ("AWAITING_APPROVAL", "FAILED"):
         task = con.execute("select task from tasks where id = ?", (task_id,)).fetchone()[0]
-        notify("Task ready for your approval" if state == "AWAITING_APPROVAL" else "Task failed",
+        notify("A change is ready for you to apply" if state == "AWAITING_APPROVAL" else "A change did not work",
                f"{task}\n{detail}")
 
 
@@ -2374,7 +2398,7 @@ def rollback_stale(con: sqlite3.Connection, only: str = "") -> int:
 
 
 def merge_abort() -> int:
-    """Put back what an update or undo that stopped halfway left in Agent OS's folder (Ben's click: System, Improve,
+    """Put back what an update or undo that stopped halfway left in Agent OS's folder (Ben's click: Settings, Health,
     "Put it back"). Exit 0 when something was put back and when there was nothing to put back."""
     git, done = ROOT / ".git", []
     if left_over("index.lock"):  # a git killed mid-write; every other git write refuses while it is there
@@ -2544,11 +2568,14 @@ IMPROVE_DAYS = 7
 GUARDS = ("opencode", "repair-models", "helpers", "self-repair", "daily-update", "claude", "codex")
 LIMIT_ERROR = re.compile(r"session limit|usage limit|rate limit|at capacity|quota|\b429\b", re.I)
 # Ben's to act on, not a bug (his uncommitted work, a guard that refused, a tier that is off), the repair run's own
-# verdict (a Fix for it would only run the same loop again) or a helper package this PC lacks: shown, no Fix task
+# verdict (a Fix for it would only run the same loop again), a helper package this PC lacks or his account's credit,
+# billing or key: shown, no Fix task
 NOT_CODE = re.compile(r"USER_ACTION_REQUIRED|tier unavailable|not installed|not answering|not on this PC|game running|"
                       r"not running|cancelled or cleared|timed out|being prepared|needs? review|daily cap|"
                       r"changed nothing|tests still fail|could not read|no longer answers headless|No module named|"
-                      r"permission requested: .*auto-rejecting", re.I)  # opencode's wall held (2026-11-12): not a bug
+                      r"permission requested: .*auto-rejecting|"  # opencode's wall held (2026-11-12): not a bug
+                      r"credit balance|purchase credits|\bbilling\b|payment required|"
+                      r"(?:invalid|incorrect) (?:x-)?api.key|authentication_error", re.I)  # 2026-12-18: out of credit
 # How every self-check task opens. Until 2026-11-11 it named three files, which sent the model to the wrong place
 # (the finding of 11-10 had its cause in a fourth); tasks merged before then still open with OLD_FIX.
 SELF_FIX = "In Agent OS (this repo), "
@@ -2628,28 +2655,31 @@ def stale_tasks(con: sqlite3.Connection) -> list[tuple[str, str]]:
 
 def improve(cfg: dict) -> int:
     """Self-check with no model calls: what failed, was asked again, or cost cloud tokens in the last week; where code
-    can fix it, with a ready task Ben can run on Agent OS itself (HyperDesk: System, Improve; `run --repo` this folder,
+    can fix it, with a ready task Ben can run on Agent OS itself (HyperDesk: Settings, Health; `run --repo` this folder,
     ends at his merge). The daily update runs it, so the list is fresh each morning. Writes logs\\improve.md,
-    state\\improve.json: each finding is {what, evidence, task} and, where a button without a model fits, actions.
+    state\\improve.json: each finding is {what, evidence, task}, say (what Ben can do, where no code fix helps) and, where a
+    button without a model fits, actions.
     A task's text stays the same from one self-check to the next (counts and thread names go in `what` only):
     HyperDesk refuses a second Fix by comparing it with the tasks already waiting or applied."""
     found, since = [], f"-{IMPROVE_DAYS} days"
+
+    times = lambda n: "once" if n == 1 else f"{n} times"  # noqa: E731
 
     def add(what: str, evidence: str, task: str = "", **more) -> None:  # 1700: a trace_evidence and the hint under it
         found.append({"what": what, "evidence": evidence.strip("\n")[:1700], "task": task and SELF_FIX + task, **more})
 
     code, out = (0, "") if "share" in cfg else run_tests(ROOT, test_command(ROOT))  # the shared zip ships no tests
     if code == 124:  # nothing says a test fails, so there is no task: a model cannot repair a busy PC
-        add("Agent OS tests timed out", f"{out}, so nothing says a test fails. Run self-check again; if it times out "
-            "every time, a test hangs.")
+        add("HyperDesk's own tests took too long", f"{out}, so nothing says a test fails.",
+            say="Press Look again when the PC is less busy. If it happens every time, a test hangs.")
     elif code:  # the names go in the task too: after a flake, run_task's own test run passes and shows nothing
         names = "\n".join(re.findall(r"^(?:FAIL|ERROR): .*", out, re.M)) or out[-300:]
         if run_tests(ROOT, test_command(ROOT))[0] == 0:  # ponytail: one re-run tells a flake from a break
-            add("Agent OS tests are flaky", f"{names}\n{out[-400:]}", f"these unit tests failed once and passed on a "
+            add("One of HyperDesk's own tests fails now and then", f"{names}\n{out[-400:]}", f"these unit tests failed once and passed on a "
                 f"re-run:\n{names}\nFind the race or order dependence in them and make them deterministic without "
                 "weakening them.")
         else:
-            add("Agent OS tests fail", f"{names}\n{out[-400:]}",
+            add("HyperDesk's own tests fail", f"{names}\n{out[-400:]}",
                 f"make the failing unit tests pass without weakening them:\n{names}")
     for name, status, detail, fix in doctor_checks(cfg):  # this PC's setup: Ben's to fix, never a code task
         if status == FAIL:  # a half-applied update is the one he can end from the list, with no model
@@ -2661,15 +2691,15 @@ def improve(cfg: dict) -> int:
     log = ROOT / "logs" / "update.txt"
     if bad := [x for x in (log.read_text(encoding="utf-8").splitlines() if log.is_file() else []) if x.startswith("FAIL")]:
         # an install that failed or was rolled back: this PC's tools, which no change to this repo's code cures
-        add("the last update failed", "\n".join(bad) + "\nSystem, Update now runs it again.")
+        add("The last tool update did not finish", "\n".join(bad), say="Press Update tools to run it again.")
     hist = ROOT / "logs" / "update-history.txt"
     runs = [b for b in (hist.read_text(encoding="utf-8", errors="replace").split("\n\n") if hist.is_file() else [])
             if b.startswith("Agent OS update")][-3:]
     for u in UPDATES:  # one skip is the lock-safety rule working; three in a row and that tool never updates
         if len(runs) == 3 and len(skips := [x for b in runs for x in b.splitlines()
                                             if x.startswith(f"SKIP  {u['name']} ")]) == 3:
-            add(f"{u['name']} was skipped by the last 3 updates", f"{skips[-1]}\nClose what it names, then System, "
-                "Update now.")  # Ben's setup, not code
+            add(f"{u['name']} was skipped by the last 3 updates", skips[-1],  # Ben's setup, not code
+                say="Close the program named under Details, then press Update tools.")
     with contextlib.closing(ledger()) as con:
         q = lambda sql: con.execute(sql, (since,)).fetchall()  # noqa: E731
         # Fixes Ben merged (and did not undo): a failure their task quotes is not offered again unless it recurs.
@@ -2707,7 +2737,7 @@ def improve(cfg: dict) -> int:
         for error, n in fresh(jobs, seen, 5):
             sample = seen[error][1]  # the ledger keeps "Type: message"; the log's line may carry the module before it
             text, at = trace_evidence(next((t for line, t in job_trace.items() if error and error in line), ""))
-            add(f"{n} HyperDesk job(s) failed",
+            add(f"Something you asked for failed {times(n)}",
                 "\n".join(filter(None, (error, f"e.g. {sample!r}", text, pip_hint(error)))),
                 "" if NOT_CODE.search(error) else f"HyperDesk jobs failed{f' at {at}' if at else ''} with: {error!r} "
                 f"(e.g. on {sample!r}). " + (f"Traceback:\n{text}\n" if text else "") + FIX_IT)
@@ -2734,7 +2764,7 @@ def improve(cfg: dict) -> int:
         for name, what, note, lead, rule in (  # each note is deleted by the next run that works
                 ("hyperdesk-crash.txt", "HyperDesk could not start", "Home Base can undo the last applied update.",
                  "HyperDesk fails to start", ""),
-                ("agent-os-crash.txt", "The last scheduled run crashed", "System, Update now runs it again.",
+                ("agent-os-crash.txt", "The last scheduled run crashed", "Update tools runs it again.",
                  "the scheduled run (agent_os.py update under pythonw, no window) crashed",
                  " Do not run the update itself: it changes installed tools.")):
             if (note_file := ROOT / "logs" / name).is_file():
@@ -2755,15 +2785,22 @@ def improve(cfg: dict) -> int:
                 failed[key] += 1
                 last_call[key] = (at, last_call[key][1] if key in last_call else whole[-1500:])
         if limits:  # the vendor's quota, not a bug: nothing to fix in code
-            add(f"{sum(limits.values())} cloud call(s) hit a vendor limit", "\n".join(
-                f"- {agent} x{n}: {e[:160]}" for (agent, e), n in limits.most_common(4)) + "\nThe free cloud tier "
-                "([free]) takes answers when Claude is out; tasks wait for the reset.")
+            add(f"An online AI hit its limit {times(sum(limits.values()))}", "\n".join(
+                f"- {agent} x{n}: {e[:160]}" for (agent, e), n in limits.most_common(4)),
+                say="Nothing to do. Free online AI answers when Claude is out, and changes wait for the reset.")
         for (agent, error), n in failed.most_common(4):
             at, whole = last_call[(agent, error)]
             if fixed(error, at):
                 continue
             # the stored error goes in the task itself: the worktree a model works in has no logs or state folder
-            add(f"{n} failed {agent} call(s)", "\n".join(filter(None, (error, pip_hint(error)))),
+            if re.search(r"credit balance|purchase credits", error, re.I):
+                add("Paid AI is out of credit", f"{agent} x{n}: {error}", say="Add credit to the account behind your API "
+                    "key, or switch paid AI off so nothing tries to use it.",
+                    actions=[{"label": "Switch paid AI off", "do": "paid.toggle"}])
+                continue
+            who = {"claude": "Claude", "codex": "ChatGPT", "opencode": "The repair tool", "free": "Free online AI"}.get(
+                agent, "Paid Claude" if agent.startswith("api:") else agent)
+            add(f"{who} failed {times(n)}", "\n".join(filter(None, (error, pip_hint(error)))),
                 "" if NOT_CODE.search(error) else f"{agent} calls failed with: {error!r}. "
                 + (f"The whole error:\n{whole}\n" if len(whole) > len(error) else "") + FIX_IT)
         again = q("select input, group_concat(route, ' then ') from (select input, route, coalesce(thread, id) t from "
@@ -2771,28 +2808,28 @@ def improve(cfg: dict) -> int:
                   "group by t, input having count(*) > 1 limit 12")
         if again:
             lines = "\n".join(f"- {text[:120]!r}: {routes}" for text, routes in again)
-            add(f"{len(again)} answer(s) asked again on another model", lines,
+            add(f"You asked {len(again)} question{'s' * (len(again) > 1)} again on another AI", lines,
                 "these questions were asked again on a different model, so answer_route sent them to the wrong one "
                 f"first:\n{lines}\nAdjust the word lists or thresholds in hyperdesk.pyw so similar questions go where "
                 "they were answered the second time, and add them to the routing test.")
         if slow := q("select substr(route, 14), count(*), round(avg(seconds)) from jobs where route like 'answer:local:%' "
                      "and seconds > 90 and created >= datetime('now', 'localtime', ?) group by 1 order by 2 desc"):
-            add(f"{sum(n for _, n, _ in slow)} local answer(s) took over 90 s", "\n".join(
-                f"- {model} x{n}, avg {s:.0f} s" for model, n, s in slow) + "\nA model larger than the free VRAM runs "
-                "partly on the CPU; otherwise model swaps (26-32 s each) or long replies. The Models page shows sizes.")
+            add(f"Answers on this PC took over 90 seconds {times(sum(n for _, n, _ in slow))}", "\n".join(
+                f"- {model} x{n}, avg {s:.0f} s" for model, n, s in slow),
+                say="Pick a smaller model (AI models marks the ones too big for your graphics card), or close apps that use the card.")
         spent = q("select count(*), coalesce(sum(tokens_in), 0) from calls where agent = 'claude' and role = 'answer' "
                   "and at >= datetime('now', 'localtime', ?)")[0]
         if spent[0] and (why := free_unavailable(cfg)):
-            add(f"{spent[0]} Claude answers ({spent[1] // 1000}K input tokens) could have been free",
-                f"The free cloud tier is off ({why}). " + ("Start OmniRoute (Services) before asking." if "not running"
-                in why else "Set it up: config.toml [free], then Apps & APIs in HyperDesk."))
+            add(f"{spent[0]} Claude answer{'s' * (spent[0] > 1)} could have been free",
+                f"{spent[1] // 1000}K input tokens. Free online AI is off: {why}.", say="Start the free AI router in Connections "
+                "before asking." if "not running" in why else "Set up free online AI in Connections.")
         if stale := stale_tasks(con):  # one click discards them all, once Ben has read which (a delete is his to make)
-            add(f"{len(stale)} stale task(s)", "\n".join(f"agent-os rollback {i}   ({s})" for i, s in stale[:10]) +
+            add(f"{len(stale)} unfinished change{'s' * (len(stale) > 1)} left over", "\n".join(f"agent-os rollback {i}   ({s})" for i, s in stale[:10]) +
                 "\nEach removes that task's worktree and branch; the repo is untouched.",
                 actions=[{"label": "Discard them", "do": "rollback", "task": "stale",
                           "only": ",".join(i for i, _ in stale), "confirm":
-                          f"Discard {len(stale)} stale task(s)?\n" + "\n".join(f"{i} ({s})" for i, s in stale)
-                          + "\nEach one's worktree and branch are removed. The repo is untouched."}])
+                          f"Throw away {len(stale)} unfinished change{'s' * (len(stale) > 1)}?\n" + "\n".join(f"{i} ({s})" for i, s in stale)
+                          + "\nTheir half-made copies are removed. Your project files stay as they are."}])
     lines = [f"# Agent OS: improve  {now()}  (last {IMPROVE_DAYS} days, no model calls)", ""]
     for f in found or [{"what": "Nothing to improve: tests pass, no failures or re-asks this week.", "evidence": "",
                         "task": ""}]:

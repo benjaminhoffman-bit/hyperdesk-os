@@ -100,7 +100,7 @@ SESSIONS = {"terminal": [], "claude": ["claude"], "codex": ["codex"],
 LITE_DO = {"localweb.save", "service.start", "service.stop", "service.open", "browser.open", "folder.open", "project.open",
            "model.load", "model.unload", "models.unload", "stop_all", "health", "approval", "voice.warm", "research",
            "job.cancel", "job.again", "thread.delete", "gemini.save", "free.key", "free.test", "context.add",
-           "knowledge.save", "knowledge.delete", "knowledge.wrap", "video.edit", "paid.toggle"}
+           "knowledge.save", "knowledge.delete", "knowledge.wrap", "video.edit", "video.play", "video.stop", "paid.toggle", "cmd.stop", "ollama.start"}
 # pages a build hides whose data address must not answer there either: {address: its name in hidden()}
 HIDDEN_GET = {"/api/finals": "finals", "/api/finals/file": "finals", "/api/sites": "sites", "/api/studio": "studio",
               "/api/studio/file": "studio", "/api/usage": "activity", "/api/timeline": "activity", "/api/task": "tasks"}
@@ -246,11 +246,16 @@ def status(cfg: dict) -> dict:
             "implementer": cfg["agents"]["implementer"], "checkpoints": checkpoints(),
             "approvals": [{k: v for k, v in x.items() if k != "event"} for x in list(APPROVALS.values())],
             "jobs": {s: sum(j.state == s for j in list(JOBS.values())) for s in ("running", "queued")},
-            "command": RUNNER.state(), "health": HEALTH, "stale": code_stamp() != STAMP,  # an applied update waits for a reopen
+            "command": RUNNER.state(), "screen": screen_recording(), "health": HEALTH, "stale": code_stamp() != STAMP,  # an applied update waits for a reopen
             "free": {"why": a.free_unavailable(cfg), "url": (cfg.get("free") or {}).get("url", ""),
                      "model": (cfg.get("free") or {}).get("model", "")},
             "ads": bool((cfg.get("share") or {}).get("ads")), "name": user_name(cfg), "hide": hidden(cfg), "share": "share" in cfg,
             "folders": [n for n, p in FOLDERS.items() if p.exists()], "workspace": str(WORKSPACE)}
+
+
+def screen_recording() -> dict | None:
+    """What screenrec.py is recording now ({} for nothing), or None in a build without it."""
+    return importlib.import_module("screenrec").recording() if (a.ROOT / "screenrec.py").is_file() else None
 
 
 def hidden(cfg: dict) -> list[str]:
@@ -340,12 +345,12 @@ def projects() -> list[dict]:
     for git in WORKSPACE.glob("*/.git"):  # workspace repos count even before an agent touches them
         reflog = git / "logs" / "HEAD"  # moves on commit or checkout; .git itself changes on every `git status`
         add(str(git.parent), "", reflog.stat().st_mtime if reflog.exists() else 0, 0)
-    skip = [Path(tempfile.gettempdir(), "claude").resolve(), (WORKSPACE / "worktrees").resolve(),  # scratchpads, tasks
-            Path(os.environ.get("APPDATA", HOME), "Claude", "scratch-workspaces").resolve()]  # Claude desktop scratch
+    skip = [Path(tempfile.gettempdir(), "claude").resolve(), (WORKSPACE / "worktrees").resolve()]  # scratchpads, tasks
     out = []
     for e in found.values():
         p = Path(e["path"])
-        if any(p.is_relative_to(s) for s in skip):
+        # Claude desktop's quick chats: one scratch-workspaces folder each, under Roaming or (2026-12) Local AppData
+        if any(p.is_relative_to(s) for s in skip) or "scratch-workspaces" in p.parts:
             continue
         e["exists"] = p.is_dir()
         e["git"] = git_info(e["path"]) if e["exists"] else None
@@ -361,6 +366,8 @@ def models(cfg: dict) -> list[dict]:
     ps = {m["name"]: m for m in a.get_json(url + "/api/ps")["models"]}
     jobs = {cfg["ollama"]["classify_model"]: "classifies tasks", cfg["ollama"]["answer_model"]: "answers questions"}
     rows = []
+    # Ollama 0.40 lists some models twice, and once more as "llamacpp:<hash>", its own cache of the same file
+    tags = {m["name"]: m for m in tags if not m["name"].startswith("llamacpp:")}.values()
     for m in sorted(tags, key=lambda m: m["name"]):
         name, d, live = m["name"].removesuffix(":latest"), m.get("details") or {}, ps.get(m["name"])
         role = "chat only" if CHAT_ONLY.search(name) else "agents" if name in cfg["ollama"]["aliases"] else "chat"
@@ -371,34 +378,120 @@ def models(cfg: dict) -> list[dict]:
     return rows
 
 
-def tasks() -> list[dict]:
-    """undoable: applied (Undo update reverts it); stale: busy far longer than any run, so nothing runs it (Discard)."""
+# What stopped an AI job, said for Ben: the first of these that fits its error
+WHY = [(re.compile(p, re.I), said) for p, said in (
+    (r"uncommitted changes", "The project has edits that aren't committed in git yet. Commit them, then try again."),
+    (r"not a git repository", "That folder doesn't use git, so a change there could not be undone."),
+    (r"changed nothing", "The AI looked at it and changed nothing."),
+    (r"tests still fail", "The change didn't pass the project's checks, even after a second try."),
+    (r"credit balance|purchase credits", "The paid AI account is out of credit."),
+    (r"session limit|usage limit|daily cap|rate.?limit|cooling down|\b429\b", "The AI had reached its limit for now."),
+    (r"at capacity|overloaded", "The AI service was too busy."),
+    (r"context.?size", "The project was too big for the AI on this PC to read in one go."),
+    (r"timed out", "It took too long and was stopped."),
+    (r"auto-rejecting", "The AI asked for files outside its copy of the project, which it may not open."),
+    (r"free cloud tier unavailable", "The free AI was not running."),
+    (r"local tier unavailable", "The AI on this PC could not start: a game was running or the graphics card was full."),
+    (r"not signed in|no longer answers headless", "The AI is not signed in on this PC."),
+    (r"connection|unreachable", "The connection to the AI broke off."))]
+
+
+def plain_error(error: str) -> str:
+    """An error in plain words, or its own first line without colour codes and the program's prefix."""
+    if plain := next((said for p, said in WHY if p.search(error or "")), ""):
+        return plain
+    line = a.first_line(re.sub(r"\x1b\[[\d;]*m", "", error or ""))
+    return re.sub(r"^(?:[A-Z_]+: |[\w:.-]+: exit \d+: )+", "", line)[:240]
+
+
+def asked_for(task: str) -> str:
+    """A change's text without the words the self-check opens its own tasks with."""
+    return task.removeprefix(a.SELF_FIX).removeprefix(a.OLD_FIX)
+
+
+# What an AI request was for, by the name its caller gave the job
+WORK = {"sites": "Website reports", "analytics": "Video analytics", "pricing": "Quotes", "clips": "Picking clips",
+        "shoot": "Shoot plans", "studio": "Video editing",
+        "free-test": "Tests", "claude-api-smoke": "Tests"}
+
+
+def work_name(task: str, role: str) -> str:
+    known = WORK.get((task or "").split(":")[0])
+    return known or ("Video editing" if role.startswith(("video", "publish")) else
+                     "Looking things up on the web" if role.startswith("web ") else
+                     "Notes from chats" if role in ("wrapup", "summary", "tidy") else "Chats")
+
+
+def tasks(task_id: str = "") -> list[dict]:
+    """undoable: applied (Undo reverts it); stale: busy far longer than any run, so nothing runs it; copy: its separate
+    copy of the project is still there to throw away; why: what stopped it; files: what it changed."""
     with contextlib.closing(a.ledger()) as con:
         cur = con.execute("select id, created, state, level, agent, tests_before, tests_after, repo, task, review, "
+                          "worktree is not null as copy, error, diff_stat, "
                           "state = 'COMPLETED' and exists(select 1 from events e where e.task = t.id and e.state = "
                           "'COMPLETED' and (e.detail like 'fast-forwarded%' or e.detail like 'merged%')) as undoable, "
                           f"state in ({','.join('?' * len(a.BUSY_STATES))}) and created < datetime('now', 'localtime', ?) "
-                          "as stale from tasks t order by id desc limit 200", (*a.BUSY_STATES, f"-{a.STALE_HOURS} hours"))
+                          "as stale from tasks t where ? in ('', id) order by id desc limit 200",
+                          (*a.BUSY_STATES, f"-{a.STALE_HOURS} hours", task_id))
         heads = [d[0] for d in cur.description]
-        return [{**dict(zip(heads, row)), "undoable": bool(row[-2]), "stale": bool(row[-1])} for row in cur.fetchall()]
+        rows = [dict(zip(heads, row)) for row in cur.fetchall()]
+    for t in rows:
+        error, stat = t.pop("error"), t.pop("diff_stat") or ""
+        t.update(undoable=bool(t["undoable"]), stale=bool(t["stale"]), copy=bool(t["copy"]),
+                 why=plain_error(error) if t["state"] == "FAILED" else "",
+                 files=[line.split("|")[0].strip() for line in stat.splitlines() if "|" in line])
+    return rows
+
+
+def task_view(task_id: str) -> dict:
+    """One change for its window: its row, what the AI said it did or found, and the whole record as text."""
+    with contextlib.closing(a.ledger()) as con:
+        row = con.execute("select data from calls where task = ? and ok and data not in ('', 'null') and role in "
+                          "('implementer', 'repair', 'researcher', 'answer') order by rowid desc limit 1", (task_id,)).fetchone()
+        report = capture(a.inspect_task, con, task_id)
+    said = json.loads(row[0]) if row else ""
+    if isinstance(said, dict):
+        said = said.get("summary") or said.get("answer") or ""
+    return {**tasks(task_id)[0], "said": str(said), "report": report}
 
 
 def timeline(limit: int = 250) -> list[tuple]:
-    """Everything that happened, newest first: task states, agent calls, the OS's own actions, updates."""
+    """What happened, newest first, as (when, kind, text, needs a look), at most `limit` of each kind: how each change
+    ended, AI requests, the OS's own actions, updates. A day's requests for one job are one line: the lead finder alone
+    sends a hundred in an hour, and they used to push everything else off the list. Requests a change made are left out
+    (its own line says how it went), and so are the lines that only say a window or a command started."""
+    ended = {"AWAITING_APPROVAL": "Ready for you to apply", "COMPLETED": "Finished", "FAILED": "Didn't work",
+             "ROLLED_BACK": "Thrown away"}
     with contextlib.closing(a.ledger()) as con:
-        rows = con.execute("""
-            select at, 'task', task || '  ' || state || coalesce(': ' || substr(detail, 1, 240), '') from events
-            union all select at, 'agent', agent || ' ' || role || case when ok then ' ok, ' else ' FAILED, ' end
-                || seconds || ' s, ' || coalesce(tokens_in, 0) || ' tokens in' from calls
-            union all select at, 'desk', what || coalesce(': ' || nullif(substr(detail, 1, 240), ''), '') from actions
-            order by 1 desc limit ?""", (limit,)).fetchall()
+        rows = [(at, "task", f"{'Undone' if detail.startswith('undone') else 'Applied' if re.match('fast-forwarded|merged', detail) else ended[state]}: "  # noqa: E501
+                             f"{asked_for(asked)}" + (f" ({plain_error(detail)})" if state == "FAILED" else ""), state == "FAILED")
+                for at, state, detail, asked in con.execute(
+                    "select e.at, e.state, coalesce(e.detail, ''), substr(t.task, 1, 240) from events e join tasks t on "
+                    f"t.id = e.task where e.state in ({','.join('?' * len(ended))}) order by 1 desc limit ?", (*ended, limit))]
+        asked: dict[tuple, list] = {}
+        for at, agent, task, role, ok, n, usd, error in con.execute(
+                "select max(at), agent, coalesce(task, ''), coalesce(role, ''), ok, count(*), coalesce(sum(cost_est_usd), 0), "
+                "error from calls group by date(at), agent, task, role, ok, error order by 1 desc limit 2000"):
+            if TASK_ID.fullmatch(task):
+                continue
+            who = "the AI on this PC" if agent.startswith("local:") else "free AI" if agent in ("free", "opencode") else \
+                "Claude" if "claude" in agent else "ChatGPT" if agent == "codex" else agent.capitalize()
+            row = asked.setdefault((at[:10], who, work_name(task, role), "" if ok else plain_error(error)), [at, 0, 0.0, bool(ok)])
+            row[1], row[2] = row[1] + n, row[2] + (usd if agent.startswith("api:") else 0)  # a plan's request is not billed
+        rows += [(at, "agent", (f"{job}: {n} request{'s' * (n > 1)} to {who}" + (f", ${usd:.2f}" if usd else "")) if ok else
+                  f"{job}: {who} didn't answer{f' {n} times' if n > 1 else ''}. {reason}", not ok)
+                 for (_, who, job, reason), (at, n, usd, ok) in list(asked.items())[:limit]]
+        rows += [(at, "desk", text, bool(re.search(r": exit (?!0$)\S+$", text))) for at, text in con.execute(
+            "select at, what || coalesce(': ' || nullif(substr(detail, 1, 240), ''), '') from actions "
+            "where what not in ('HyperDesk opened', 'command') order by 1 desc limit ?", (limit,))]
     log = a.ROOT / "logs" / "update-history.txt"
     for block in (log.read_text(encoding="utf-8", errors="replace").split("\n\n") if log.exists() else []):
         lines = block.strip().splitlines()
         if lines and (m := re.search(r"(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d)", lines[0])):
             done = [re.sub(r"\s+", " ", x) for x in lines[1:] if x.startswith(("DONE", "FAIL", "SKIP", "WARN"))]
-            rows.append((m.group(1), "update", "; ".join(done) or "everything up to date"))
-    return sorted(rows, reverse=True)[:limit]
+            rows.append((m.group(1), "update", "; ".join(done) or "everything up to date",
+                         any(x.startswith(("FAIL", "WARN")) for x in done)))
+    return sorted(rows, reverse=True)
 
 
 @cached(600)
@@ -446,6 +539,15 @@ def sheet_usage() -> list[dict]:
         and re.fullmatch(r"\d{4}-\d\d-\d\d", str(r.get("date")))])
 
 
+def claude_window() -> dict | None:
+    """The 5 hours Claude's plan counts in: used so far, the most any of them held, and when it starts over."""
+    blocks = [b for b in ccusage("claude", "blocks") if not b.get("isGap")]
+    live = next((b for b in blocks if b.get("isActive")), None)
+    return live and {"tokens": live["totalTokens"],
+                     "peak": max((b.get("totalTokens", 0) for b in blocks if not b.get("isActive")), default=0),
+                     "ends": datetime.datetime.fromisoformat(live["endTime"].replace("Z", "+00:00")).astimezone().strftime("%H:%M")}
+
+
 def usage() -> dict:
     with contextlib.closing(a.ledger()) as con:
         ledger = con.execute("select date(at), case when agent like 'local:%' then 'os_local' when agent in ('free', "
@@ -480,7 +582,10 @@ def usage() -> dict:
     per_project: dict[str, list] = {}
     for s in ccusage("claude", "session"):
         folder = re.split(r"[\\/]", s.get("projectPath") or "?")[0]  # subagent sessions add a session folder
-        name = by_dir.get(folder, folder)
+        # Claude names a folder by its path with dashes. Quick chats, scratchpads and the copies changes are made in are
+        # dozens of one-off folders: one line together
+        name = by_dir.get(folder) or ("Quick chats" if re.search(
+            r"-scratch-workspaces-|-Temp-claude-|-workspace-worktrees-", folder) else folder)
         row = per_project.setdefault(name, [name, 0, 0.0, ""])
         row[1] += s.get("totalTokens", 0)
         row[2] += s.get("totalCost", 0) or 0
@@ -500,7 +605,8 @@ def usage() -> dict:
     return {"days": sorted(days.items(), reverse=True),
             "machines": sorted(([n, t, round(c, 2), last] for n, t, c, last in machines.values()), key=lambda r: -r[1]),
             "projects": sorted(([n, t, round(c, 2), last[:10]] for n, t, c, last in per_project.values()),
-                               key=lambda r: -r[1])}
+                               key=lambda r: -r[1]),
+            "window": claude_window()}
 
 
 def outside(cfg: dict, since: str) -> list[tuple[str, str, str]]:
@@ -513,7 +619,7 @@ def outside(cfg: dict, since: str) -> list[tuple[str, str, str]]:
             waiting = importlib.import_module("quote_log").waiting()
             # quiet ones first: a quote that ran out weeks ago and was never marked lost must not hold the slots
             waiting.sort(key=lambda w: w.get("left") is not None and w["left"] < 0)
-            lines += [("warn", w["text"], "pricing") for w in waiting[:3]]
+            lines += [("warn", w["text"], f"pricing:{w['brand']}") for w in waiting[:3]]  # each on its own price list's page
             if len(waiting) > 3:
                 lines.append(("warn", f"{len(waiting) - 3} more quote{'s' * (len(waiting) > 4)} waiting: mark them on "
                                       "the Pricing page", "pricing"))
@@ -561,17 +667,17 @@ def digest(cfg: dict) -> dict:
     lines = []
     cut = lambda t: t if len(t) <= 60 else t[:58].rstrip() + "…"  # noqa: E731
     def names(rows, n=3):  # the same task failing three times is named once
-        rows = list(dict.fromkeys(rows))
+        rows = list(dict.fromkeys(asked_for(r) for r in rows))
         return "; ".join(cut(r) for r in rows[:n]) + (f" and {len(rows) - n} more" if len(rows) > n else "")
     if awaiting:
-        lines.append(("warn", f"{len(awaiting)} task{'s' * (len(awaiting) > 1)} waiting for your merge: "
+        lines.append(("warn", f"{len(awaiting)} change{'s' * (len(awaiting) > 1)} ready for you to apply: "
                               f"{names([t for (t,) in awaiting])}", "tasks"))
     failed = [t for _, s, t, _ in changed if s == "FAILED"]
     if failed:
-        lines.append(("bad", f"{len(failed)} failed: {names(failed)}", "tasks"))
+        lines.append(("bad", f"{len(failed)} change{'s' * (len(failed) > 1)} didn't work: {names(failed)}", "tasks"))
     fixes = [f["what"] for f in improvements()["found"] if f["task"]]
     if fixes:
-        lines.append(("warn", f"Self-check: {len(fixes)} fix{'es' * (len(fixes) > 1)} ready: {names(fixes, 2)}", "system"))
+        lines.append(("warn", f"HyperDesk can fix {'this' if len(fixes) == 1 else 'these'} itself: {names(fixes, 2)}", "system"))
     lines += outside(cfg, since)
     for t in quiet[:2]:
         lines.append(("ok", f"Wrap up “{cut(titles.get(t, ''))}” to keep what it found", f"thread:{t}"))
@@ -583,14 +689,14 @@ def digest(cfg: dict) -> dict:
         lines.append(("ok", f"Research answered: {names(research)}", "research"))
     done = [t for _, s, t, repo in changed if repo != "web" and s == "COMPLETED"]
     if done:
-        lines.append(("ok", f"{len(done)} task{'s' * (len(done) > 1)} completed: {names(done)}", "tasks"))
-    for at, kind, text in timeline(400):
+        lines.append(("ok", f"{len(done)} change{'s' * (len(done) > 1)} finished: {names(done)}", "tasks"))
+    for at, kind, text, _ in timeline():
         if kind == "update" and at >= since:
             # skipped or failed: a warn line, so Home (which hides info lines) shows it
             lines.append(("warn" if re.search(r"\b(SKIP|FAIL|WARN) ", text) else "info", f"Update {at[5:16]}: {text[:200]}",
                           "system"))
     since_t = time.mktime(time.strptime(since, "%Y-%m-%d %H:%M:%S"))
-    active = [e for e in projects() if e["last"] >= since_t]
+    active = [] if "share" in cfg else [e for e in projects() if e["last"] >= since_t]  # the public build has no Projects page
     if active:
         worked = list(dict.fromkeys(e["name"] for e in active))  # Codex Desktop makes one dated folder per task
         lines.append(("info", f"Worked on: {', '.join(worked[:6])}" + (f" and {len(worked) - 6} more" if len(worked) > 6
@@ -605,20 +711,16 @@ def digest(cfg: dict) -> dict:
             lines.append(("info", f"New or changed models: {', '.join(new)}", "models"))
     cap = cfg["agents"]["max_calls_per_day"]
     if "share" not in cfg or a.find_tool("claude"):  # a shared install without Claude Code has no cloud calls to count
-        lines.append(("warn" if today >= cap * 0.8 else "ok", f"Agent OS cloud calls today: {today} of {cap}"
+        lines.append(("warn" if today >= cap * 0.8 else "ok", f"HyperDesk's requests to Claude and ChatGPT today: {today} of {cap}"
                       + (f" ({calls} since then)" if calls else ""), "activity"))
     if kept:
-        lines.append(("ok", "Kept off Claude today: " + ", ".join(f"{n} {'on this PC' if k == 'local' else 'on free cloud'}"
+        lines.append(("ok", "Kept off Claude today: " + ", ".join(f"{n} {'on this PC' if k == 'local' else 'on free online AI'}"
                                                             for k, n in sorted(kept.items(), reverse=True)), "activity"))
-    blocks = [b for b in ccusage("claude", "blocks") if not b.get("isGap")]
-    live = next((b for b in blocks if b.get("isActive")), None)
-    peak = max((b.get("totalTokens", 0) for b in blocks if not b.get("isActive")), default=0)
-    if live:
-        ends = datetime.datetime.fromisoformat(live["endTime"].replace("Z", "+00:00")).astimezone().strftime("%H:%M")
-        ratio = live["totalTokens"] / peak if peak else 0
-        share = ", your busiest window yet" if ratio > 1 else f", {ratio:.0%} of your busiest one" if peak else ""
-        lines.append(("warn" if peak and live["totalTokens"] > peak * 0.8 else "info",
-                      f"Claude 5-hour window: {live['totalTokens'] / 1e6:.1f}M tokens{share}; resets {ends}", "activity"))
+    if live := claude_window():
+        ratio = live["tokens"] / live["peak"] if live["peak"] else 0
+        share = ", your busiest window yet" if ratio > 1 else f", {ratio:.0%} of your busiest one" if ratio else ""
+        lines.append(("warn" if ratio > 0.8 else "info",
+                      f"Claude 5-hour window: {live['tokens'] / 1e6:.1f}M tokens{share}; resets {live['ends']}", "activity"))
     return {"label": "Since you were last here" if since == prev else "Last 24 hours", "since": since,
             "lines": [{"kind": k, "text": t, "view": v} for k, t, v in lines]}
 
@@ -649,7 +751,7 @@ def generate(cfg: dict, body: dict) -> dict:
     """Queue one SDXL text-to-image job in ComfyUI. Returns its prompt id; image_status() follows it."""
     prompt = str(body.get("prompt", "")).strip()
     if not 0 < len(prompt) <= 2000:
-        raise ValueError("describe the image (up to 2000 characters)")
+        raise ValueError("Describe the picture first, in up to 2,000 characters.")
     width, height = SIZES.get(str(body.get("size")), SIZES["square"])
     steps = min(max(int(body.get("steps") or 28), 8), 60)
     scale = min(max(float(body.get("cfg") or 6.5), 1.0), 15.0)
@@ -658,11 +760,12 @@ def generate(cfg: dict, body: dict) -> dict:
     seed = int(seed) if seed.isdigit() else secrets.randbelow(2**48)
     ckpt = str(body.get("checkpoint") or (checkpoints() or [""])[0])
     if ckpt not in checkpoints():
-        raise ValueError(f"no checkpoint {ckpt!r} in {COMFY_DIR / 'models' / 'checkpoints'}")
+        raise ValueError("The picture maker (ComfyUI) has no model to draw with. Put one (a .safetensors file) in "
+                         f"{COMFY_DIR / 'models' / 'checkpoints'}, then try again.")
     if game := a.game_running(cfg):
-        raise ValueError(f"game running ({game}): no image jobs now")
+        raise ValueError(f"A game is running ({game}), so pictures wait until you close it.")
     if not a.port_open(8188):
-        raise ValueError("ComfyUI is not running: press Start ComfyUI first")
+        raise ValueError("The picture maker (ComfyUI) is not running. Look at its own window for the reason, then try again.")
     if body.get("free_vram", True):  # SDXL wants ~9 GB; a chat model in VRAM would push it onto the CPU
         with contextlib.suppress(OSError, ValueError, KeyError):
             for m in a.get_json(cfg["ollama"]["url"] + "/api/ps")["models"]:
@@ -716,7 +819,7 @@ def png_prompt(path: Path) -> str:
                 if kind == b"tEXt" and key == b"prompt":
                     graph = json.loads(value)
                     sampler = next((n for n in graph.values() if str(n.get("class_type", "")).startswith("KSampler")), None)
-                    return str(graph[sampler["inputs"]["positive"][0]]["inputs"]["text"])[:600] if sampler else ""
+                    return str(graph[sampler["inputs"]["positive"][0]]["inputs"]["text"])[:2000] if sampler else ""
     return ""
 
 
@@ -1256,7 +1359,7 @@ def tidy(cfg: dict) -> dict:
     with contextlib.closing(a.ledger()) as con:
         a.record_call(con, "knowledge", "tidy", "local:fast", r, "")
     if not r["ok"] or len(str(r["data"]).strip()) < 20:
-        raise ValueError(f"fast could not draft it: {(r['error'] or 'empty reply')[:300]}")
+        raise ValueError(f"The AI on this PC could not write it. {plain_error(r['error']) or 'It answered nothing.'}")
     if (r["usage"].get("out") or 0) >= limit:  # Ollama stops at num_predict without a word: a full count is a cut draft
         raise ValueError("The draft stopped before its end (the local model's reply limit), so it is not offered: "
                          "saving it would drop facts. Shorten your context by hand first.")
@@ -1304,7 +1407,7 @@ def wrapup(cfg: dict, tid: str) -> dict:
                 model, r = "fast", a.ask_local(cfg, "fast", prompt, WRAP_SCHEMA, timeout=300, num_predict=1500)
             a.record_call(con, tid, "wrapup", "local:fast", r, "")
     if not r["ok"] or not isinstance(r["data"], dict):
-        raise ValueError(f"{model} could not draft it: {(r['error'] or 'unexpected reply')[:300]}")
+        raise ValueError(plain_error(r["error"]) or "It answered with something else than a note.")
     d, plain = r["data"], lambda s: re.sub(r"\W+", " ", s).strip().lower()  # noqa: E731
     known = plain(have)  # the prompt says "nothing already in his context"; fast repeated one anyway (2026-10-05)
     return {"model": model, "title": str(d.get("title", ""))[:60], "handoff": str(d.get("handoff", "")),
@@ -1413,15 +1516,15 @@ def answer_route(cfg: dict, text: str, prefer: str = "auto", files: list[Path] |
     free_model = cfg.get("free", {}).get("model", "")
     if prefer == "free":
         if free_no:
-            raise ValueError(f"free cloud unavailable: {free_no}")
-        return "answer:free", free_model, "you asked for free cloud"
+            raise ValueError(f"free online AI unavailable: {free_no}")
+        return "answer:free", free_model, "you asked for free online AI"
     want = prefer if prefer in ("local", "cloud") else "cloud" if (deep or big) and auto_cloud else "local"
     if want == "local" and local_no and prefer != "local" and free_auto:
-        return "answer:free", free_model, f"local models are off ({local_no}): free cloud"
+        return "answer:free", free_model, f"local models are off ({local_no}): free online AI"
     if want == "local" and local_no and prefer != "local" and auto_cloud and not cloud_no:  # off: nothing goes unasked
         return "answer:cloud", "claude", f"local models are off ({local_no})"
     if want == "cloud" and prefer != "cloud" and free_auto:
-        return "answer:free", free_model, "a deep question: free cloud (Claude if you pick it)"
+        return "answer:free", free_model, "a deep question: free online AI (Claude if you pick it)"
     if want == "cloud" and not cloud_no:
         return "answer:cloud", "claude", "you asked for the cloud" if prefer == "cloud" else \
             f"{big}: Claude" if big else "a deep question: Claude"
@@ -1453,7 +1556,7 @@ def file_item(cfg: dict, text: str, files: list[Path] | tuple = ()) -> dict | No
 
 def route_one(cfg: dict, text: str, prefer: str = "auto", files: list[Path] | tuple = (), had_files: bool = False) -> dict:
     if m := REMEMBER.match(text.strip()):
-        return {"kind": "open", "route": "open", "model": "", "why": "kept in your context (Knowledge)",
+        return {"kind": "open", "route": "open", "model": "", "why": "kept in What the AI knows",
                 "target": {"do": "context.add", "text": m.group(1).strip()}}
     if target := open_target(text):
         return {"kind": "open", "route": "open", "model": "", "why": "a desk action", "target": target}
@@ -1609,7 +1712,7 @@ def run_answer(cfg: dict, job: Job) -> None:
     # The wall for what leaves this PC: answers and documents made from an attachment are in the conversation, and
     # routing only sees attachments still on disk (one Ben moved is gone from thread_files). Ask the ledger instead.
     if job.route in ('answer:free', 'answer:gemini') and any(j['attach'] for j in thread_jobs(job.thread)):
-        raise ValueError('This conversation had attachments, and free cloud and Gemini get conversation text only: '
+        raise ValueError('This conversation had attachments, and free online AI and Gemini get conversation text only: '
                          'ask on This PC or Claude, or start a new conversation.')
     # Only the current question enters search planning: never files, Knowledge or chat history.
     web_model = 'fast' if job.route == 'answer:team' else job.model
@@ -1656,7 +1759,7 @@ def run_answer(cfg: dict, job: Job) -> None:
         if job.cancelled:
             return
         if not r["ok"]:
-            raise ValueError(f"free cloud: {r['error'][:400]}")
+            raise ValueError(f"free online AI: {r['error'][:400]}")
         job.model, job.output = r["usage"].get("model") or job.model, r["data"]
         return
     know = "\n\n".join(filter(None, [know, summary]))
@@ -1778,7 +1881,7 @@ def start_free(cfg: dict, job: Job | None = None) -> None:
     omni = str((cfg.get('agents') or {}).get('opencode_model', '')).startswith('omniroute/')
     if omni and 'OmniRoute' in a.SERVICES and a.free_unavailable(cfg) == 'OmniRoute is not running':
         if job:
-            job.output = 'Starting the free cloud (OmniRoute)…'
+            job.output = 'Starting the free online AI (OmniRoute)…'
         act(cfg, {'do': 'service.start', 'name': 'OmniRoute'})
         for _ in range(30):
             if a.port_open(a.SERVICES['OmniRoute'][0]) or (job and job.cancelled):
@@ -1821,7 +1924,7 @@ def run_code(cfg: dict, job: Job) -> None:
 
 def run_image(cfg: dict, job: Job) -> None:
     if "ComfyUI" not in a.SERVICES:  # a shared install: SERVICES lists only start scripts that exist
-        raise ValueError("Pictures need ComfyUI, which is not set up on this PC")
+        raise ValueError("Pictures need ComfyUI, a separate program that is not on this PC. Writing, explaining and documents work without it")
     if not a.port_open(8188):  # automation: start ComfyUI and wait for it
         act(cfg, {"do": "service.start", "name": "ComfyUI"})
         for _ in range(90):
@@ -2068,11 +2171,17 @@ def pinned_item(cfg: dict, prefer: str) -> dict | None:
 
 # --- doing things
 
+# Commands the Stop button may end half-way: the next run starts over or goes on where this one stopped (the emails: each
+# address is checked in Gmail before it is written to). Never an update, a merge, a roll back, an undo or a card sort
+STOPPABLE = re.compile(r"sites (check|sync|report)|leads (search|look-up|outreach)|video .*|audio download|analytics sync")
+
+
 class Runner:
     """One agent-os style command at a time; its output goes to a file the page follows."""
 
     def __init__(self):
         self.title, self.proc, self.lock = "", None, threading.Lock()
+        self.since, self.stopped = 0.0, False
 
     def start(self, title: str, cmd: list[str]) -> str:
         with self.lock:
@@ -2083,7 +2192,7 @@ class Runner:
                 self.proc = subprocess.Popen(cmd, stdout=sink, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
                                              creationflags=HIDDEN, cwd=a.ROOT,
                                              env={**os.environ, "PYTHONIOENCODING": "utf-8"})
-            self.title = title
+            self.title, self.since, self.stopped = title, time.time(), False
         log_action("command", title)
         proc = self.proc
         threading.Thread(target=lambda: log_action("command finished", f"{title}: exit {proc.wait()}"),
@@ -2093,8 +2202,23 @@ class Runner:
     def busy(self) -> bool:
         return bool(self.proc and self.proc.poll() is None)
 
+    def stop(self, title: str) -> str:
+        """Ends the running command and what it started. `title` is the one the button showed: never the one after it."""
+        with self.lock:
+            if title != self.title or not self.busy():
+                return "That had already finished"
+            if not STOPPABLE.fullmatch(title):
+                raise ValueError("This one has to finish: stopping it half-way could leave things broken.")
+            self.stopped = True
+            a.kill_tree(self.proc.pid)
+        log_action("command stopped", title)
+        return "Stopped"
+
     def state(self) -> dict:
-        return {"title": self.title, "running": self.busy(), "exit": self.proc.poll() if self.proc else None}
+        on = self.busy()
+        return {"title": self.title, "running": on, "since": self.since,
+                "exit": self.proc.poll() if self.proc and not self.stopped else None,  # a stopped one did not fail
+                "stop": on and bool(STOPPABLE.fullmatch(self.title)), "stopped": self.stopped}
 
 
 RUNNER = Runner()
@@ -2149,6 +2273,13 @@ def yt_dlp() -> str | None:
     return shutil.which("yt-dlp") or (str(found[-1]) if found else None)
 
 
+def finished(mp4: Path) -> bool:
+    """A whole MP4: every edit writes its index to the front as the last step, so one that was stopped has none there."""
+    with contextlib.suppress(OSError), open(mp4, "rb") as f:
+        return b"moov" in f.read(64)
+    return False
+
+
 def video_projects() -> list[dict]:
     """The Video page: each edited video's folder (ai-video-editor\\projects, or Quick edit's), newest first."""
     root, out = FOLDERS["videos"], []
@@ -2161,7 +2292,8 @@ def video_projects() -> list[dict]:
             plan = json.loads((d / "edit_plan.json").read_text(encoding="utf-8"))
             clean = {k: plan[k] for k in ("cuts", "before", "after")}
         vertical = next(d.glob("*_vertical.mp4"), None)
-        youtube = (d / "timeline_youtube.fcpxml").exists() or next(d.glob("*_youtube.mp4"), None) is not None
+        timeline = (d / "timeline_youtube.fcpxml").exists()
+        youtube = timeline or next(d.glob("*_youtube.mp4"), None) is not None
         clips = []  # AI highlights' clips (clips.py), newest run first, each with Ben's Keep / Drop mark
         for run in sorted((d / "clips").glob("*/clips.json"), reverse=True)[:5]:
             with contextlib.suppress(OSError, ValueError, KeyError, TypeError):
@@ -2171,7 +2303,8 @@ def video_projects() -> list[dict]:
                           for c in json.loads(run.read_text(encoding="utf-8"))["clips"] if (run.parent / c["file"]).exists()]
         out.append({"name": d.name.rsplit("-", 1)[0] if QUICK else d.name,  # Quick edit's folders end in a path hash
                     "path": str(d), "when": d.stat().st_mtime, "summary": summary, "clean": clean,
-                    "youtube": youtube, "vertical": vertical.name if vertical else "", "clips": clips})
+                    "youtube": youtube, "vertical": vertical.name if vertical else "", "clips": clips, "timeline": timeline,
+                    "files": [f.name for k in ("youtube", "vertical") for f in d.glob(f"*_{k}.mp4") if finished(f)]})
     return out
 
 
@@ -2195,7 +2328,7 @@ def task_toggle(name: str, on: bool) -> None:
     """On or off: the task stays registered, Task Scheduler just skips it."""
     code, out = a.run(["schtasks", "/Change", "/TN", name, "/ENABLE" if on else "/DISABLE"], 20)
     if code != 0:
-        raise ValueError(f"Task Scheduler refused: {out[:200] or 'is the task registered?'}")
+        raise ValueError(f"Windows would not switch it: {out[:200] or 'the automatic run is not set up on this PC'}")
 
 
 def site_monitor(site: str = "", with_page: bool = False) -> dict:
@@ -2232,6 +2365,8 @@ def paid() -> dict:
     look-ups (their cost is in its enrich_batch table), HyperDesk's own Claude API buttons (claude_api.py: ledger rows
     'api:<model>' with their cost) and Gemini direct (counted, priced only in Ben's Google project)."""
     month, batches = time.strftime("%Y-%m"), []
+    # a look-up ends within 24 hours at Anthropic; one still open after that was never marked (2026-12-17: the credit ran out)
+    yesterday = time.strftime("%Y-%m-%dT%H:%M:%S", time.localtime(time.time() - 86400))
     with contextlib.suppress(Exception):  # no lead finder, no look-up yet, or its database mid-write
         import sqlite3
         db = sqlite3.connect(f"file:{LEADS / 'state' / 'leads.db'}?mode=ro", uri=True, timeout=2)
@@ -2242,9 +2377,20 @@ def paid() -> dict:
         gemini = con.execute("select count(*), max(at) from calls where agent like '%gemini%' and at >= ?", (month,)).fetchone()
         api = con.execute("select count(*), coalesce(sum(cost_est_usd), 0), max(at) from calls where agent like 'api:%' "
                           "and at >= ?", (month,)).fetchone()
+        last = con.execute("select at, ok, error from calls where agent like 'api:%' order by at desc limit 1").fetchone()
+        jobs = con.execute("select coalesce(task, ''), coalesce(role, ''), count(*), coalesce(sum(cost_est_usd), 0) from calls "
+                           "where agent like 'api:%' and ok and at >= ? group by 1, 2", (month,)).fetchall()
+    mine = [b for b in batches if b["sent"].startswith(month)]
+    by = {"Looking up new leads": [len(mine), sum(b["usd"] for b in mine)]} if mine else {}  # what it was for: [requests, USD]
+    for task, role, n, usd in jobs:
+        row = by.setdefault(work_name(task, role), [0, 0.0])
+        row[0], row[1] = row[0] + n, row[1] + usd
     asking = bool((cl := sys.modules.get("claude_api")) and cl.BUSY)  # a Claude API button's request is out now
-    return {"on": a.paid_on(), "usd": round(sum(b["usd"] for b in batches if b["sent"].startswith(month)) + api[1], 2),
-            "out": asking or any(not b["ended"] for b in batches), "batches": batches, "gemini": gemini[0],
+    return {"on": a.paid_on(), "usd": round(sum(b["usd"] for b in mine) + api[1], 2),
+            "by": sorted(([k, n, round(usd, 2)] for k, (n, usd) in by.items()), key=lambda r: -r[2]),
+            # since when the account has no credit left: the last request failed for that, and none has worked after it
+            "broke": last[0] if last and not last[1] and re.search("credit balance", last[2] or "", re.I) else "",
+            "out": asking or any(not b["ended"] and b["sent"] >= yesterday for b in batches), "batches": batches, "gemini": gemini[0],
             "gemini_last": gemini[1] or "", "claude": api[0], "claude_usd": round(api[1], 2), "claude_last": api[2] or "",
             "keys": [name for name, file in (("Claude API (lead look-ups, HyperDesk)", LEADS / "state" / "anthropic.key"),
                                              ("Gemini", assistant_modes.GEMINI_KEY)) if file.is_file()]}
@@ -2377,6 +2523,12 @@ def act(cfg: dict, body: dict) -> str:
         log_action('local model internet access', json.dumps(value))
         return 'Internet access settings saved.'
     name = str(body.get("name", ""))
+    if do == "cmd.stop":
+        return RUNNER.stop(name)
+    if do == "ollama.start":
+        if not a.start_ollama():
+            raise ValueError("Ollama, the program that runs the AI here, is not installed. Get it from ollama.com, then press Start it again.")
+        return "Starting the AI on this PC. It can take up to a minute."
     if do in ("service.start", "service.stop", "service.open"):
         if name not in a.SERVICES:
             raise ValueError(f"unknown service {name!r}")
@@ -2452,18 +2604,23 @@ def act(cfg: dict, body: dict) -> str:
         log_action("loaded model" if do == "model.load" else "unloaded model", name)
         return f"{name} {'loaded for 15 minutes' if do == 'model.load' else 'unloaded'}"
     if do == "models.unload":
-        out = a.run(["cmd", "/c", str(needed(LOCALAI / "bin" / "unload-ai.cmd"))], 60)[1] or "models unloaded"
+        code, out = a.run(["cmd", "/c", str(needed(LOCALAI / "bin" / "unload-ai.cmd"))], 60)
         log_action("unloaded all models")
-        return out
+        return out if code and out else "Graphics memory freed. Your next question loads the AI again."
     if do == "stop_all":  # the one kill switch: Ollama itself, every service and job, and HyperDesk too
         script = needed(LOCALAI / "Stop AI.bat")
         log_action("stopped all AI")
         subprocess.Popen(f'cmd /c start "Stop AI" "{script}"', cwd=LOCALAI, creationflags=HIDDEN)
         return "Stopping all AI. HyperDesk closes too; nothing comes back until you open it or Start AI."
-    if do in ("screen.start", "screen.stop"):  # one-click OBS recording, gaming or 3D (Ben-only: screenrec is HOME)
+    if do in ("screen.start", "screen.stop", "screen.folder"):  # one-click OBS recording, gaming or 3D (Ben-only: screenrec is HOME)
         if not (a.ROOT / "screenrec.py").is_file():
             raise ValueError("screen recording is not in this build")
         rec = importlib.import_module("screenrec")
+        if do == "screen.folder":
+            if not rec.OUT.is_dir():
+                raise ValueError("No screen recordings yet: the folder is made with the first one.")
+            subprocess.Popen(["explorer", str(rec.OUT)])
+            return "Opening your screen recordings"
         said = rec.start(str(body.get("mode", ""))) if do == "screen.start" else rec.stop()
         log_action("screen recording", said)
         return said
@@ -2551,6 +2708,12 @@ def act(cfg: dict, body: dict) -> str:
         return "Conversation deleted"
     if do == 'gemini.save':
         assistant_modes.save_gemini(str(body.get('model', '')).strip(), str(body.get('key', '')).strip())
+        if str(body.get('test', '')) == '1':  # Save and test: one tiny request, so a wrong key shows now
+            r = assistant_modes.ask_gemini([{'role': 'user', 'content': 'Reply with the single word READY.'}], assistant_modes.gemini_model())
+            with contextlib.closing(a.ledger()) as con:
+                a.record_call(con, 'gemini-test', 'smoke', 'gemini', r, '')
+            if not r['ok']:
+                raise ValueError('The key is saved, but the test failed. ' + r['error'])
         return 'Gemini connected. Choose Gemini beside the message box to use it.'
     if do == "free.key":  # the free tier's API key: kept in state\free.key (git-ignored), never sent back to the page
         key = str(body.get("key", "")).strip()
@@ -2569,7 +2732,7 @@ def act(cfg: dict, body: dict) -> str:
             a.record_call(con, "free-test", "smoke", "free", r, "")
         if not r["ok"]:
             raise ValueError(r["error"][:300])
-        return f"Free cloud answered in {r['seconds']} s ({r['usage'].get('model')}): {r['data'].strip()[:40]}"
+        return f"Free online AI works: {r['usage'].get('model')} answered in {r['seconds']} s"
     if do == "context.add":  # "remember: …" in the box
         fact = " ".join(str(body.get("text", "")).split())
         if not fact or len(fact) > 2000:
@@ -2584,7 +2747,7 @@ def act(cfg: dict, body: dict) -> str:
         if len(text) > 200_000:
             raise ValueError("a note holds up to 200,000 characters")
         if kind != "context" and old.lower() != name.lower() and path.exists():  # new or renamed onto another note
-            raise ValueError(f"there is already a {kind[:-1]} named {path.stem}: pick another name")
+            raise ValueError(f"There is already a note named {path.stem}. Pick another name.")
         path.parent.mkdir(parents=True, exist_ok=True)
         a.write_atomic(path, text)  # whole or not at all: written in place, a kill mid-write left the only copy cut
         if kind != "context" and old and old.lower() != name.lower():  # renamed (Windows names ignore case)
@@ -2608,10 +2771,10 @@ def act(cfg: dict, body: dict) -> str:
             path = note_path("handoffs", name)
             path.parent.mkdir(parents=True, exist_ok=True)
             a.write_atomic(path, f"# {title or 'Handoff'}\n\n{text}\n")
-            saved.append(f"handoff “{name}”")
+            saved.append(f"the note “{name}”")
         if facts:
             remember(facts)
-            saved.append(f"{len(facts)} fact{'s' if len(facts) > 1 else ''} in your context")
+            saved.append(f"{len(facts)} thing{'s' if len(facts) > 1 else ''} about you")
         tid = str(body.get("thread", ""))  # recorded, so the Home digest stops suggesting this one
         log_action("wrapped up", (f"{tid}: " if THREAD_ID.fullmatch(tid) else "") + ", ".join(saved))
         return "Saved " + " and ".join(saved) if saved else "Nothing to save"
@@ -2625,20 +2788,20 @@ def act(cfg: dict, body: dict) -> str:
         imp = improvements()
         found = imp["found"]
         if str(body.get("at", "")) != imp["at"]:  # the 11:00 update rewrites the list: an index alone could start another
-            raise ValueError("The self-check ran again since this page loaded: open System again and look at the list.")
+            raise ValueError("The check ran again since you opened this list. Open Settings, Health once more.")
         i = int(str(body.get("i", ""))) if str(body.get("i", "")).isdigit() else -1  # the page sends data-* strings
         if not 0 <= i < len(found) or not found[i]["task"]:
-            raise ValueError("no such finding: run the self-check again")
+            raise ValueError("That is no longer on the list. Press Look again.")
         task = found[i]["task"]
         with contextlib.closing(a.ledger()) as con:  # a fix exists (a stopped or failed one may be tried again)
             done = con.execute("select 1 from tasks where task = ? and state in ('AWAITING_APPROVAL', 'COMPLETED') "
                                "and created >= datetime('now', 'localtime', '-7 days')", (task,)).fetchone()
         if done or any(j.text == task and j.state in ("queued", "running") for j in list(JOBS.values())):
-            raise ValueError("Already fixed, or being fixed: see Tasks. It leaves this list once its failures age out.")
+            raise ValueError("Already fixed, or being fixed: see Projects, Changes. It leaves this list within a week.")
         item = {"kind": "code", "route": "code", "model": "agent-os", "why": FIX_WHY,  # run_code: free or this PC only
                 "target": {"repo": a.ROOT.name, "path": str(a.ROOT)}}
         job = submit(cfg, task, item, said=f"Improve: {found[i]['what']}")
-        return f"Started: {found[i]['what']} (conversation {job.thread})"
+        return "Started. HyperDesk writes and tests a fix; it waits under Projects, Changes until you apply it."
     if do in commands:  # smoke and bench load each local model in turn: they hold the GPU lane like a job
         if do == "selftest":  # the test meets what Fix meets: OmniRoute started first, under the GPU lane
             return gpu_runner(*commands[do], before=lambda: start_free(cfg)) or f"Started {commands[do][0]}"
@@ -2651,20 +2814,20 @@ def act(cfg: dict, body: dict) -> str:
         script = needed(a.ROOT / "card_ingest.py")  # Ben-only: not in the shared build
         cmd = [str(PY), str(script), str(folder), *(["--apply"] if do == "card.sort" else [])]
         return RUNNER.start(f"card {'sort' if do == 'card.sort' else 'plan'}", cmd) or \
-            ("Sorting the card: follow it in the console" if do == "card.sort" else "Planning: what would go where is in the console")
+            ("Sorting the card" if do == "card.sort" else "Reading the card")
     if do == "audio.get":  # a post's soundtrack via yt-dlp, always saved as WAV (Ben, 2026-11-16)
         url = str(body.get("url", "")).strip()
         if why := audio_refuse(url):
             raise ValueError(why)
         if not (ytdlp := yt_dlp()) or not ffmpeg_ready():
-            raise ValueError("Needs yt-dlp and FFmpeg: run  winget install yt-dlp.yt-dlp Gyan.FFmpeg  then reopen HyperDesk.")
+            raise ValueError("Needs yt-dlp and FFmpeg: run  winget install yt-dlp.yt-dlp Gyan.FFmpeg  then try again.")
         out = WORKSPACE / "audio"
         out.mkdir(exist_ok=True)
         ff = shutil.which("ffmpeg", path=quick_edit.ffmpeg_path())
         cmd = [ytdlp, "--no-playlist", "-f", "bestaudio/best", "-x", "--audio-format", "wav",
                "--ffmpeg-location", str(Path(ff).parent), "-P", str(out), "-o", "%(uploader).40B - %(title).80B [%(id)s].%(ext)s",
                "--", url]  # -- so a link can never be read as a flag
-        return RUNNER.start("audio download", cmd) or f"Downloading the audio into {out}: follow it in the console"
+        return RUNNER.start("audio download", cmd) or "Downloading the audio"
     if do in ("clip.play", "clip.rate"):  # an AI highlights clip: watch it, or Ben's Keep / Drop that teaches the picker
         run, name = Path(str(body.get("run", ""))), str(body.get("file", ""))
         projects_dir = FOLDERS["videos"].resolve()
@@ -2683,6 +2846,27 @@ def act(cfg: dict, body: dict) -> str:
             raise ValueError(out.strip()[-300:] or "could not save the mark")
         log_action("clip mark", f"{verdict} {name}")
         return out.strip().splitlines()[-1]
+    if do == "video.play":  # a finished edit, in the default video player
+        video = Path(str(body.get("path", "")))
+        if not (video.is_absolute() and video.suffix == ".mp4" and video.is_file()
+                and video.resolve().parent.parent == FOLDERS["videos"].resolve()):
+            raise ValueError("That video is not in the exports folder any more.")
+        os.startfile(video)
+        return f"Playing {video.name}"
+    if do == "video.stop":
+        if not (RUNNER.busy() and RUNNER.title.startswith("video ")):
+            raise ValueError("No edit is running.")
+        # resolved as the editors do: their folder is named after it
+        video = Path(RUNNER.proc.args[2]).resolve()  # quick_edit.py's and silvades_edit.py's first argument
+        RUNNER.stop(RUNNER.title)
+        project = quick_edit.project_dir(video) if QUICK else FOLDERS["videos"] / video.stem
+        for parts in (project / "parts", *project.glob("*_parts")):  # its half-made pieces: gigabytes nobody would find
+            for _ in range(10):  # ffmpeg lets go of them a moment after it is stopped
+                shutil.rmtree(parts, ignore_errors=True)
+                if not parts.exists():
+                    break
+                time.sleep(0.2)
+        return "Stopped. Your recording is as it was; the unfinished edit is not kept as a video."
     if do == "video.edit":  # one video through ai-video-editor (a clean-up cut, or the AI's highlights) or Quick edit
         if any(j.route == 'studio' and j.state in ('running', 'queued') for j in list(JOBS.values())):
             raise ValueError('Wait for the recording studio edit to finish first.')
@@ -2703,11 +2887,11 @@ def act(cfg: dict, body: dict) -> str:
             if bad := quick_edit.check(directions):  # the page lists every command beside the box
                 raise ValueError("Not a command: " + " | ".join(bad) + ". The commands are listed on this page.")
             if not ffmpeg_ready():
-                raise ValueError("Quick edit needs FFmpeg: run  winget install Gyan.FFmpeg  then open HyperDesk again.")
+                raise ValueError("Quick edit needs FFmpeg: run  winget install Gyan.FFmpeg  then try again.")
             cmd = [str(PY), str(a.ROOT / "quick_edit.py"), str(video), "--for", target, "--frame", frame,
                    *([f"--commands={directions}"] if directions else []),  # = so a leading "-" isn't read as a flag
                    *(["--fresh"] if body.get("fresh") is True else [])]
-            return RUNNER.start(f"video {video.name}", cmd) or f"Editing {video.name}: follow it in the console"
+            return RUNNER.start(f"video {video.name}", cmd) or f"Editing {video.name}"
         if not py.exists():
             raise ValueError(f"ai-video-editor is not installed in {VIDEO}")
         ai = cut == "highlights" or directions  # the vision model (about 9 GB of VRAM) or the directions model
@@ -2732,7 +2916,7 @@ def act(cfg: dict, body: dict) -> str:
                *(["--fresh"] if body.get("fresh") is True else []), *(["--claude"] if paid_pick else [])]
         title = f"video {video.name}"
         return (gpu_runner(title, cmd, unload) if ai else RUNNER.start(title, cmd)) or \
-            f"Editing {video.name}: follow it in the console"
+            f"Editing {video.name}"
     if do == "analytics.toggle":  # the hourly sync on or off: the task stays registered, Task Scheduler just skips it
         on = str(body.get("on", "")) in ("1", "true", "True")
         task_toggle(ANALYTICS_TASK, on)
@@ -2745,15 +2929,16 @@ def act(cfg: dict, body: dict) -> str:
         return "Automatic website checks on" if on else "Automatic website checks off"
     if do in ("sites.check", "sites.sync"):  # Ben is waiting on these: full speed (the scheduled run passes --background)
         if not (SITES / "sitemon.py").exists():
-            raise ValueError(f"site-monitor is not in {WORKSPACE}")
+            raise ValueError("The website checker is not on this PC")
         kind = do.split(".")[1]
         return RUNNER.start(f"sites {kind}", [str(PY), str(SITES / "sitemon.py"), kind]) or \
-            ("Checking every page: follow it in the console" if kind == "check" else "Syncing every source: follow it in the console")
+            ("Checking every page of every website: about a minute" if kind == "check" else
+             "Reading every website's visits, Google, speed and uptime: a few minutes")
     if do == "sites.open":  # one site's dashboard in Ben's default browser
         site = str(body.get("site", ""))
         page = SITES / "dashboards" / f"{site}.html"
         if not SITE_ID.fullmatch(site) or not page.exists():
-            raise ValueError("no dashboard yet: press Check now")
+            raise ValueError("No numbers for this website yet: press Update now")
         os.startfile(page)
         return "Opening the dashboard"
     if do == "sites.report":  # the client's PDF, from what's stored: fetches nothing, sends nothing, opens when done
@@ -2762,7 +2947,7 @@ def act(cfg: dict, body: dict) -> str:
         if not SITE_ID.fullmatch(site) or days not in ("7", "30", "90") or len(note) > 800:
             raise ValueError("Pick a site and a period; keep the note under 800 characters")
         if not (SITES / "sitereport.py").exists():
-            raise ValueError(f"site-monitor is not in {WORKSPACE}")
+            raise ValueError("The website checker is not on this PC")
         return RUNNER.start("sites report", [str(PY), str(SITES / "sitereport.py"), site, "--days", days, f"--note={note}", "--open"]) or \
             "Making the report: it opens when it's ready"
     if do == "sites.add":  # sitemon.py writes the sites.toml section; nothing is fetched until Check now
@@ -2772,29 +2957,32 @@ def act(cfg: dict, body: dict) -> str:
         if len(name) > 60:
             raise ValueError("Keep the name under 60 characters")
         if not (SITES / "sitemon.py").exists():
-            raise ValueError(f"site-monitor is not in {WORKSPACE}")
+            raise ValueError("The website checker is not on this PC")
         code, out = a.run([str(PY), str(SITES / "sitemon.py"), "add", url, *([name] if name else [])], 30)
         if code != 0:
             raise ValueError(out.strip()[-300:] or "the site could not be added")
         log_action("website monitor", f"added {url}")
-        return f"Added {name or url}: press Check now"
+        return f"Added {name or url}. Press Update now to read its first numbers"
     if do == "paid.toggle":  # Ben's Paid API switch: a.paid_on and the lead finder's enrich.py read this file
         on = str(body.get("on", "")) in ("1", "true", "True")
         (a.ROOT / "state" / "paid.json").write_text(json.dumps({"on": on}), encoding="utf-8")
         log_action("paid API", "on" if on else "off")
-        return "Paid API on: lead look-ups, the Claude API buttons and Gemini may bill your API keys" if on else \
-            "Paid API off: nothing bills your API keys until you turn it back on"
+        return "Paid AI is on: it may charge your own API keys" if on else \
+            "Paid AI is off: nothing charges your own API keys until you turn it back on"
+    if do == "studio.show":  # a take, or one of its edits, picked in Explorer
+        subprocess.Popen(["explorer", "/select,", str(studio.media(str(body.get("id", "")), str(body.get("file", ""))))])
+        return "Showing it in Explorer"
     if do == "finals.show":  # the video picked in Explorer, ready to drag into an upload or an editor
         subprocess.Popen(["explorer", "/select,", str(final_file(str(body.get("path", ""))))])
         return "Showing it in Explorer"
     if do == "analytics.sync":  # Ben is waiting on this one: normal priority (the scheduled run passes --background)
         if not (ANALYTICS / "sda.py").exists():
             raise ValueError(f"silvades-analytics is not in {WORKSPACE}")
-        return RUNNER.start("analytics sync", [str(PY), str(ANALYTICS / "sda.py"), "daily"]) or "Syncing: follow it in the console"
+        return RUNNER.start("analytics sync", [str(PY), str(ANALYTICS / "sda.py"), "daily"]) or "Reading your accounts. Analytics shows the new numbers when it is done"
     if do == "analytics.open":  # the dashboard in Ben's default browser
         page = ANALYTICS / "dashboard.html"
         if not page.exists():
-            raise ValueError("no dashboard yet: press Sync now")
+            raise ValueError("There is no dashboard yet. Press Update now on the Analytics page first.")
         os.startfile(page)
         return "Opening the dashboard"
     if do in ("merge", "rollback", "undo"):  # undo: git revert of an applied task's own commits
@@ -2807,7 +2995,8 @@ def act(cfg: dict, body: dict) -> str:
                                                                                      else []))) or "Discarding the stale tasks"
         if not TASK_ID.fullmatch(task_id):
             raise ValueError("bad task id")
-        return RUNNER.start(f"{do} {task_id}", agent_os(do, task_id)) or f"Started {do} {task_id}"
+        return RUNNER.start(f"{do} {task_id}", agent_os(do, task_id)) or {
+            "merge": "Applying the change…", "rollback": "Throwing the change away…", "undo": "Undoing the change…"}[do]
     if do == "run":
         task, repo = str(body.get("task", "")).strip(), str(body.get("repo", ""))
         agent, level = str(body.get("agent", "")), str(body.get("level", ""))
@@ -2819,7 +3008,7 @@ def act(cfg: dict, body: dict) -> str:
                   "level": level if level in ("0", "1", "2", "3") else ""}
         submit(cfg, task, {"kind": "code", "route": "code", "model": "agent-os", "why": f"a task in {repo}",
                            "target": target})  # run_code passes the task after "--": a leading "-" stays text
-        return "Task started in the background (Jobs)"
+        return "Started. The Changes page shows how it goes."
     raise ValueError(f"unknown action {do!r}")
 
 
@@ -2984,7 +3173,13 @@ class Desk(BaseHTTPRequestHandler):
                     if item['state'] in ('editing', 'queued') and not any(
                             j.target.get('recording') == item['id'] and j.state in ('running', 'queued') for j in list(JOBS.values())):
                         item.update(state='failed', message='Editing was interrupted. Your original is saved; retry when ready.')
-                return self.reply(200, {'recordings': items, 'tools': studio.tools() if params.get('tools') == '1' else {}})
+                more = {}
+                if params.get('tools') == '1':  # a page load: what is installed, and where screen recordings go
+                    more['tools'] = studio.tools()
+                    if (a.ROOT / 'screenrec.py').is_file():
+                        with contextlib.suppress(OSError):  # their drive is not there
+                            more['screen'] = importlib.import_module('screenrec').status()
+                return self.reply(200, {'recordings': items, 'tools': {}, **more})
             if path == '/api/studio/file':
                 return self.stream(studio.media(params.get('id', ''), urllib.parse.unquote(params.get('name', ''))))
             if path == "/api/finals":  # refresh=1 (opening the page, Refresh): finals.py re-links re-renders first, ~1 s
@@ -3041,8 +3236,9 @@ class Desk(BaseHTTPRequestHandler):
                 task_id = params.get("id", "")
                 if not TASK_ID.fullmatch(task_id):
                     return self.reply(400, {"error": "bad task id"})
-                with contextlib.closing(a.ledger()) as con:
-                    return self.reply(200, {"report": capture(a.inspect_task, con, task_id)})
+                if not tasks(task_id):
+                    return self.reply(404, {"error": "That change is not on this PC any more."})
+                return self.reply(200, task_view(task_id))
             if path == "/api/timeline":
                 return self.reply(200, timeline())
             if path == "/api/usage":
@@ -3061,7 +3257,7 @@ class Desk(BaseHTTPRequestHandler):
                     rep = json.loads((a.ROOT / "state" / "selfrepair.json").read_text(encoding="utf-8"))
                 return self.reply(200, {"schedule": a.schedule_info(), "update_log": log.read_text(
                     encoding="utf-8", errors="replace") if log.exists() else "No update has run yet.",
-                    "manifest": manifest, "improve": improvements(), "selfrepair": rep})
+                    "manifest": manifest, "improve": improvements(), "selfrepair": rep, "version": a.code_changed()[:10]})
             if path == "/api/video":
                 return self.reply(200, {"projects": video_projects(), "command": RUNNER.state(), "quick": QUICK,
                                         "ready": ffmpeg_ready() if QUICK else (VIDEO / ".venv" / "Scripts" / "python.exe").exists(),
@@ -3180,6 +3376,8 @@ class Desk(BaseHTTPRequestHandler):
                             raise ValueError('Claude is still writing posting text: start the edit when it is back.')
                         if body.get('brief'):
                             value['brief'] = studio.brief(body['brief'])
+                        if not (value['brief'].get('goal') and value['brief'].get('keep')):  # a take may start without one
+                            raise ValueError('Say what this video is and what must stay in it, then create the edit.')
                         value.pop('planner', None)  # one edit's choice: studio_edit reads it once
                         if body.get('planner') == 'claude':  # Plan with Claude & edit: transcript text out, one paid call
                             if not (cl := claude(Desk.cfg)):
@@ -3205,8 +3403,8 @@ class Desk(BaseHTTPRequestHandler):
                         j.target.get("recording") == body.get("id") and j.state in ("queued", "running") for j in list(JOBS.values())):
                     raise ValueError("Wait for this take's edit to finish first.")
                 return self.reply(200, cl.run(body))
-            if self.path == "/api/trends":  # Post trends: the CSV the page read from the user's pick, back as a report page
-                rows, info = post_trends.load(str(body.get("csv", "")))
+            if self.path == "/api/trends":  # Post trends: the CSV the page read from the user's pick (or YouTube's .zip, base64), back as a report page
+                rows, info = post_trends.load(post_trends.read(base64.b64decode(str(body["zip"]))) if body.get("zip") else str(body.get("csv", "")))
                 return self.reply(200, {"html": post_trends.html(post_trends.report(rows, info))})
             if self.path in ("/api/pricing/feed", "/api/pricing/quote", "/api/pricing/locations", "/api/pricing/pdf",
                              "/api/pricing/draft", "/api/pricing/keep", "/api/pricing/status", "/api/pricing/open") \
@@ -3214,7 +3412,8 @@ class Desk(BaseHTTPRequestHandler):
                 if self.path in ("/api/pricing/keep", "/api/pricing/status", "/api/pricing/open"):  # saved quotes
                     log, number = importlib.import_module("quote_log"), str(body.get("number", ""))
                     if self.path == "/api/pricing/keep":  # Copy or PDF: numbered, logged as sent, the text back
-                        return self.reply(200, log.keep(body, body.get("brand"), str(body.get("how") or "copied")))
+                        return self.reply(200, log.keep(body, body.get("brand"), str(body.get("how") or "copied"),
+                                                        replace=body.get("replace") is True))
                     if self.path == "/api/pricing/status":
                         return self.reply(200, log.set_status(number, str(body.get("status", ""))))
                     return self.reply(200, {"job": log.load(number)})
@@ -3371,6 +3570,7 @@ class Server(ThreadingHTTPServer):
     # and the fallback below picks a free one.
     allow_reuse_address = False
     daemon_threads = True
+    request_queue_size = 64  # the default 5 refused some of a page's files when two windows loaded at once
 
     def handle_error(self, request, client_address):  # what escaped Desk's handlers; pythonw has no stderr for it
         if not isinstance(sys.exception(), ConnectionError):  # a closed window or a video seek is not a bug

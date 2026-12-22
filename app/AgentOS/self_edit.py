@@ -16,7 +16,7 @@ def checkpoint(root=None):
     # a killed Undo, whose half-reverted files a commit here would save as a version)
     if any((root / '.git' / head).exists() for head in ('MERGE_HEAD', 'REVERT_HEAD')):
         raise ValueError('An update is being applied. Try again when it finishes. If none is running, an earlier '
-                         'one stopped halfway: open System, Improve and click "Put it back".')
+                         'one stopped halfway: open Settings, Health and click "Put it back".')
     def git(*args):
         code, output = a.run(['git', '-C', str(root), *args], 120)
         if code:

@@ -45,12 +45,14 @@ def write(rid, value):
             time.sleep(.05)
 
 
-def brief(raw):
+def brief(raw, whole=True):
+    """The checked brief. A take may start without one (`whole` off): what it is and what must stay are asked for before
+    its edit instead."""
     if not isinstance(raw, dict):
         raise ValueError('Send the recording brief as an object.')
     result = {k: str(raw.get(k, '')).strip() for k in ('goal', 'audience', 'keep', 'remove', 'notes')}
-    if not result['goal'] or not result['keep']:
-        raise ValueError('Describe your video and the moments you want to keep first.')
+    if whole and not (result['goal'] and result['keep']):
+        raise ValueError('Say what this video is and what must stay in it, then create the edit.')
     if any(len(x) > 2000 for x in result.values()):
         raise ValueError('Keep each answer under 2,000 characters.')
     result['target'] = str(raw.get('target', 'both'))
@@ -66,7 +68,7 @@ def brief(raw):
 
 
 def create(raw, mime):
-    plan = brief(raw)
+    plan = brief(raw, whole=False)
     if len(mime) > 100 or mime.split(';')[0] not in ('video/webm', 'video/mp4'):
         raise ValueError('This browser recording format is unsupported.')
     with LOCK:

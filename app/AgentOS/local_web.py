@@ -237,7 +237,7 @@ def research(cfg, model, text, cancelled, progress, record):
         if why := a.local_unavailable(cfg):
             raise ValueError('Local research paused: ' + why)
         result = a.ask_local(cfg, model, prompt, schema=schema, num_predict=1800 if schema is None else 300,
-                             timeout=180, keep_alive=0)
+                             timeout=180, keep_alive='2m')  # kept loaded between the steps: each cold load took ~30 s
         record(role, model, result)
         check()
         if not result['ok']:

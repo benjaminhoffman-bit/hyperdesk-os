@@ -63,7 +63,7 @@ if ($Uninstall) {
   }
   if (-not (Test-Path "$Target\installed.txt")) { Fail 'This looks like the unzipped installer, not the install. Use Start menu, Uninstall HyperDesk.' }  # only the install step writes it
   if (-not $Unattended) {
-    $a = Read-Host "Remove HyperDesk and everything in $Target, including your conversations, Knowledge and the files and videos it made in workspace? [y/N]"
+    $a = Read-Host "Remove HyperDesk and everything in $Target, including your chats, saved notes and the files and videos it made in workspace? [y/N]"
     if ($a -notmatch '^\s*y') { Write-Host 'Nothing was removed.'; exit 0 }
   }
   Set-Location $env:TEMP

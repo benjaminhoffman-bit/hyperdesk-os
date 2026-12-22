@@ -15,26 +15,30 @@
     {id: "tiktok", tag: "Follow the builds", title: "Parts, installs and shoots", body: "On TikTok and Instagram: @silvadesllc.", cta: "Open TikTok", url: "https://www.tiktok.com/@silvadesllc"},
   ];
   const MARK = '<svg class="sdc-mark" viewBox="0 0 1339 737" aria-hidden="true" focusable="false"><polygon points="126,0 509,0 647,138 647,194 193,194 193,275 535,275 664,404 664,620 547,737 156,737 0,581 0,531 487,531 487,457 135,457 0,322 0,126"/><polygon points="689,0 1165,0 1339,174 1339,567 1169,737 702,737 702,428 834,560 1077,560 1145,492 1145,261 1077,193 874,193 874,523 854,523 689,358"/></svg>';
+  // Theme colours only (ten themes share this page), nothing under 12 px. The sidebar's card is the short one, so the
+  // chats keep their room; the words it leaves out on a normal window are on Home's card. The fine print always shows.
   const CSS = `
-#sdside { padding: 8px; flex: none }
-#sdhello { margin-top: 24px }
-.sdc { display: flex; gap: 20px; align-items: center; padding: 18px 20px; background: linear-gradient(110deg, #111a0e, var(--raise) 65%); border: 1px solid #39ff1433; border-radius: var(--r); color: var(--text); text-decoration: none; transition: border-color var(--ease) }
+#sdside { padding: 0 8px 8px; flex: none }
+#sdhello { margin-top: 28px }
+.sdc { display: flex; gap: 18px; align-items: center; padding: 16px 18px; background: var(--side); border: 1px solid var(--line2); border-radius: var(--r); color: var(--text); text-decoration: none; transition: border-color var(--ease) }
 .sdc:hover, .sdc:focus-visible { border-color: var(--accent) }
 .sdc:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px }
-.sdc-mark { width: 72px; height: auto; flex: none; fill: currentColor; color: var(--accent) }
-.sdc-copy { display: flex; flex-direction: column; gap: 3px; min-width: 0 }
-.sdc-top { display: flex; flex-wrap: wrap; gap: 0 10px; font: 500 10px/1.6 var(--mono); letter-spacing: 1.5px; text-transform: uppercase }
-.sdc-label { color: var(--accent) } .sdc-tag { color: var(--muted) }
-.sdc-title { font: 600 18px/1.25 var(--disp); letter-spacing: .3px }
-.sdc-body { color: var(--muted); font: 13px/1.5 var(--sans) }
-.sdc-fine { color: var(--muted); font: 11.5px/1.45 var(--sans) }
-.sdc-cta { margin-top: 4px; font: 500 11px/1.5 var(--mono); letter-spacing: 1px; text-transform: uppercase; color: var(--accent) }
-#sdside .sdc { display: block; position: relative; padding: 12px }
-#sdside .sdc-mark { position: absolute; top: 13px; right: 12px; width: 26px }
-#sdside .sdc-top { padding-right: 32px }
-#sdside .sdc-title { font-size: 15px; margin: 2px 0 }
-#sdside .sdc-body { font-size: 12px; line-height: 1.45 }
-#sdside .sdc-fine { font-size: 11px }
+.sdc-mark { width: 60px; height: auto; flex: none; fill: currentColor; color: var(--muted) }
+.sdc:hover .sdc-mark { color: var(--accent) }
+.sdc-copy { display: flex; flex-direction: column; gap: 2px; min-width: 0; overflow-wrap: anywhere }
+.sdc-top { display: flex; flex-wrap: wrap; gap: 0 8px; font: 12.5px/1.5 var(--sans); color: var(--faint) }
+.sdc-title { font: 600 16px/1.35 var(--disp) }
+.sdc-body { color: var(--muted); font: 14px/1.5 var(--sans) }
+.sdc-fine { color: var(--muted); font: 12.5px/1.45 var(--sans) }
+.sdc-cta { margin-top: 2px; font: 600 13.5px/1.5 var(--sans) }
+#sdside .sdc { display: block; position: relative; padding: 9px 12px }
+#sdside .sdc-mark { position: absolute; top: 12px; right: 12px; width: 24px }
+#sdside .sdc-top { padding-right: 30px; font-size: 12px }
+#sdside .sdc-title { font-size: 14.5px }
+#sdside .sdc-body { font-size: 12.5px; line-height: 1.45 }
+#sdside .sdc-fine { font-size: 12px }
+#sdside .sdc-cta { margin: 0; font-size: 13px }
+@media (max-height: 950px) { #sdside .sdc-body { display: none } }
 @media (max-height: 600px) { #sdside { display: none } }  /* a short window keeps the sidebar for conversations */
 @media (prefers-reduced-motion: reduce) { .sdc { transition: none } }`;
   // silvades.com links say they came from HyperDesk and which card (before any #fragment); other sites get nothing

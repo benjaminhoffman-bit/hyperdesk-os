@@ -329,7 +329,15 @@ def render(video: Path, runs: list, fade: tuple[str, int], vf: str, fps: int, au
                 "-t", f"{n / GRID:.4f}", *enc, parts / f"{i:04d}.mov"])
     (parts / "list.txt").write_text("".join(f"file '{i:04d}.mov'\n" for i in range(len(todo))), encoding="utf-8")
     ffmpeg(["-y", "-f", "concat", "-safe", "0", "-i", parts / "list.txt", "-c:v", "copy",
-            *(["-af", LOUD, "-c:a", "aac", "-b:a", "192k"] if audio else []), "-movflags", "+faststart", out])
+            *(["-af", LOUD, "-c:a", "aac", "-b:a", "192k"] if audio else []), "-movflags", "+faststart", parts / "whole.mp4"])
+    try:
+        os.replace(parts / "whole.mp4", out)  # whole or not at all: a stopped edit must not take the finished video before it along
+    except PermissionError:  # the old one is open: Windows lets most programs' files be written over, not replaced
+        try:
+            shutil.copyfile(parts / "whole.mp4", out)
+        except PermissionError:
+            shutil.rmtree(parts, ignore_errors=True)
+            sys.exit(f"{out.name} is open in another program. Close it there, then make this edit again.")
     shutil.rmtree(parts, ignore_errors=True)  # the pieces this function made a moment ago
 
 

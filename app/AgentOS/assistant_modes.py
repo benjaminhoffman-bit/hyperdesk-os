@@ -36,14 +36,14 @@ def save_gemini(model, key=''):
 def gemini_model():
     model = settings().get('gemini_model', '')
     if not model or not GEMINI_KEY.is_file():
-        raise ValueError('Connect Gemini in Apps & APIs first: save its model ID and API key.')
+        raise ValueError('Connect Gemini first, in Settings, Connections.')
     return model
 
 
 def ask_gemini(messages, model):
     start = time.monotonic()
     if not a.paid_on():
-        return a.result(start, error='Paid API is switched off (the Paid API switch in the top bar), so Gemini was not asked.')
+        return a.result(start, error='Paid AI is switched off (the Paid AI button by the message box), so Gemini was not asked.')
     body = {'model': model, 'messages': messages, 'stream': False, 'max_tokens': 2000}
     try:
         request = urllib.request.Request('https://generativelanguage.googleapis.com/v1beta/openai/chat/completions',

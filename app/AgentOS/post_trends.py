@@ -8,6 +8,7 @@ and growth or a slump doesn't make old or new posts look good or bad. Posts from
 labelled, given no ratio and left out of every baseline.
 
     python post_trends.py export.csv      (writes post-trends.html next to it; --demo runs the self-check)
+A .zip (YouTube Studio's download) works too: the "Table data.csv" in it is read.
 """
 import bisect
 import csv
@@ -17,6 +18,8 @@ import io
 import re
 import statistics
 import sys
+import zipfile
+import zlib
 from html import escape
 from pathlib import Path
 
@@ -30,8 +33,9 @@ ACCOUNT = ("account", "account name", "account username", "username", "page", "p
 GENERIC = {"fyp", "foryou", "foryoupage", "fy", "viral", "trending", "reels", "explore", "shorts"}  # on everything: say nothing
 NEAREST, MIN_NEIGHBORS, WINDOW, NEW = 15, 5, dt.timedelta(days=45), dt.timedelta(days=3)
 FEW = 3  # a hashtag, day or time slot on fewer judged posts than this is shown faded: too few to trust
+MORE, LESS = 1.25, 0.8  # times the usual: past these the report's first lines say do more, or less, of it
 TOP, TAGS = 10, 30
-DAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
+DAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
 SLOTS = [(5, "Morning 5-11"), (11, "Midday 11-3"), (15, "Afternoon 3-7"), (19, "Evening 7-11"), (23, "Late night 11-5")]
 TAG = re.compile(r"#(\w+)")
 # ponytail: slashed dates are read month first (US, what these studios export in English); a day-first file reads its
@@ -73,6 +77,31 @@ def count(text):
     except ValueError:
         return None
     return int(v) if 0 <= v < 1e15 else None  # also drops nan and inf
+
+
+def plural(n, one):
+    return f"{int(n):,} {one}{'' if n == 1 else 's'}"
+
+
+def read(data):
+    """An export's bytes -> its CSV text. A .zip is YouTube Studio's download: its "Table data.csv", else its first CSV."""
+    if data[:2] != b"PK":  # UTF-16 (Excel's "Unicode text") says so in its first two bytes; the rest is UTF-8
+        return data.decode("utf-16" if data[:2] in (b"\xff\xfe", b"\xfe\xff") else "utf-8-sig", errors="replace")
+    try:
+        with zipfile.ZipFile(io.BytesIO(data)) as z:
+            files = sorted((f for f in z.infolist() if f.filename.lower().endswith(".csv")),
+                           key=lambda f: not f.filename.lower().endswith("table data.csv"))
+            if not files:
+                raise ValueError("That is an Excel file. Download it again as CSV, or save it as CSV in your spreadsheet app."
+                                 if "xl/workbook.xml" in z.namelist() else
+                                 "There is no CSV in that .zip. Pick the file you exported: a .csv, or YouTube Studio's .zip.")
+            with z.open(files[0]) as f:  # one byte past the limit is enough to refuse it: the size a .zip claims is not trusted
+                data = f.read(MAX_BYTES + 1)
+    except (zipfile.BadZipFile, zlib.error, RuntimeError, NotImplementedError, OSError, EOFError):
+        raise ValueError("That .zip could not be opened. Download it again, or unzip it and pick the CSV inside.") from None
+    if len(data) > MAX_BYTES:
+        raise ValueError("That file is over 5 MB. Export a shorter date range.")
+    return data.decode("utf-8-sig", errors="replace")
 
 
 def load(text):
@@ -160,9 +189,9 @@ def report(rows, info=None):
     if not any(p["timed"] for p in posts):
         notes.append("This file has dates but no times of day, so there is no time-of-day table.")
     if fresh:
-        notes.append(f"{len(fresh)} post(s) from the file's last 3 days are too new to judge: listed at the end, left out of every baseline.")
+        notes.append(f"Too new to judge: {plural(len(fresh), 'post')} from the file's last 3 days, listed at the end and left out of every sum.")
     if short := len(posts) - len(fresh) - len(rated):
-        notes.append(f"{short} post(s) had fewer than {MIN_NEIGHBORS} other posts on the same account within 45 days, or a usual of 0 views, so no ratio.")
+        notes.append(f"Nothing to compare with: {plural(short, 'post')}, with fewer than {MIN_NEIGHBORS} others on the same account within 45 days, or a usual of 0 views.")
     return {"posts": len(posts), "rated": len(rated), "accounts": sorted({p["account"] for p in posts} - {""}),
             "first": posts[0]["when"].date().isoformat(), "last": newest.date().isoformat(), "notes": notes,
             "times": any(p["timed"] for p in posts),
@@ -170,6 +199,22 @@ def report(rows, info=None):
             "slots": sorted(table((slot(p["when"].hour), p["ratio"]) for p in rated if p["timed"]), key=lambda r: names.index(r[0])),
             "top": [card(p) for p in sorted(rated, key=lambda p: p["ratio"], reverse=True)[:TOP]],
             "new": [card(p) for p in reversed(fresh)], "info": info or {}}
+
+
+def advice(r):
+    """The report in words: ("more" or "less", what, times the usual, posts), one line a day, time and hashtag at most
+    each way. Nothing from too few posts, or close to the usual."""
+    out = []
+    for key in ("days", "slots", "tags"):
+        rows = sorted((t for t in r[key] if not t[3]), key=lambda t: t[2])
+        for way, row in (("more", rows[-1:]), ("less", rows[:1])):
+            for k, n, x, _ in row:
+                if x >= MORE if way == "more" else x <= LESS:
+                    name, _, hours = k.rpartition(" ")
+                    say = f"Post on {k}s" if key == "days" else f"Use {k}" if key == "tags" else \
+                        "Post " + {"Midday": "around midday", "Late night": "late at night"}.get(name, f"in the {name.lower()}") + f", {hours}"
+                    out.append((way, say, x, n))
+    return out
 
 
 PAGE = """<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
@@ -189,12 +234,17 @@ h3{font-size:14px;margin:0 0 6px;color:var(--ink2);font-weight:600}.muted{color:
 table{border-collapse:collapse;width:100%}th,td{text-align:left;padding:6px 8px;border-bottom:1px solid var(--grid);vertical-align:top}
 th{color:var(--ink2);font-weight:600;font-size:13px}.num{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
 .barcell{width:30%;min-width:40px;vertical-align:middle}td:first-child{overflow-wrap:anywhere}.bar{display:block;height:8px;border-radius:4px;background:var(--series);opacity:.75}
+.say{font-size:16px;list-style:none;padding:0}.say li{margin:8px 0}details{margin-top:20px}summary{cursor:pointer;font-weight:600;padding:4px 0}
+.embedded h1{display:none}.embedded main{padding:0 1px 24px}
 tr.few td{color:var(--muted)}tr.few .bar{opacity:.25}.clip{max-width:420px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 ul{margin:8px 0 0;padding-left:18px}li{margin:3px 0}
 </style></head><body><main>
 """
 FIT = ("<script>if (parent !== window) { const fit = () => parent.postMessage({sdaHeight: Math.ceil(document.body.getBoundingClientRect().height)}, '*'); "
-       "fit(); addEventListener('load', fit); addEventListener('resize', fit); }</script>")  # HyperDesk sizes its frame from this
+       "fit(); addEventListener('load', fit); addEventListener('resize', fit); addEventListener('toggle', fit, true); "
+       "addEventListener('message', e => { if (e.source !== parent || !e.data || typeof e.data.sdaTheme !== 'object') return; "
+       "for (const [k, v] of Object.entries(e.data.sdaTheme || {})) if (/^(--[a-z0-9-]+|color-scheme)$/.test(k)) "
+       "document.documentElement.style.setProperty(k, String(v).slice(0, 80)); }); }</script>")  # HyperDesk sizes its frame from this and sends its theme
 
 
 def html(r):
@@ -212,14 +262,12 @@ def html(r):
         return (f'<div class="card"><h3>{e(title)}</h3><div class="scroll"><table><tr><th>{e(label)}</th><th class="num">Posts</th>'
                 f'<th class="num">Typical</th><th></th></tr>{body}</table></div></div>')
 
-    def posts(title, rows, empty):
-        if not rows:
-            return f'<h2>{e(title)}</h2><p class="muted small">{e(empty)}</p>'
+    def posts(rows):
         multi = len(r["accounts"]) > 1
         body = "".join(f'<tr><td class="clip" title="{e(p["caption"])}">{e(p["caption"] or "(no caption)")}</td>'
                        + (f'<td>{e(p["account"])}</td>' if multi else "") + f'<td class="num">{e(p["date"])}</td><td class="num">{int(p["views"]):,}</td>'
                        f'<td class="num">{x(p["ratio"])}</td></tr>' for p in rows)
-        return (f'<h2>{e(title)}</h2><div class="card scroll"><table><tr><th>Post</th>{"<th>Account</th>" if multi else ""}<th class="num">Date</th>'
+        return (f'<div class="card scroll"><table><tr><th>Post</th>{"<th>Account</th>" if multi else ""}<th class="num">Date</th>'
                 f'<th class="num">Views</th><th class="num">vs usual</th></tr>{body}</table></div>')
 
     i, accts = r.get("info") or {}, r["accounts"]
@@ -230,20 +278,33 @@ def html(r):
         if i.get("account"):
             read.append(f"accounts from '{i['account']}'")
         if i.get("skipped"):
-            read.append(f"{i['skipped']} row(s) skipped: no readable date or view count")
-    notes = "".join(f"<li>{e(n)}</li>" for n in r["notes"])
-    return (PAGE + f'<h1>Post trends</h1><p class="muted small">{int(r["posts"])} posts from {e(r["first"])} to {e(r["last"])}'
-            + (f' on {len(accts)} accounts: {e(", ".join(accts))}' if len(accts) > 1 else "") + f'; {int(r["rated"])} judged.'
-            + (f' {e("; ".join(read))}.' if read else "") + '</p>'
-            '<p class="small">"Typical" is the median of each post\'s views divided by its usual: the median views of the 15 nearest '
-            'posts on the same account within 45 days. 1.00x is an ordinary post, 2.00x twice the usual views.</p>'
-            + (f'<div class="card small"><ul>{notes}</ul></div>' if notes else "")
-            + '<h2>What beats your usual</h2><div class="grid">'
+            read.append(f"skipped {plural(i['skipped'], 'row')} without a readable date or view count")
+    notes = "".join(f"<li>{e(n)}</li>" for n in [*r["notes"], *(["; ".join(read) + "."] if read else [])])
+
+    def say(way, title):
+        rows = [f"<li><b>{e(what)}.</b> {f'{m:.1f} times' if m >= 1 else f'Only {m:.0%} of'} your usual views, from {plural(n, 'post')}.</li>"
+                for w, what, m, n in advice(r) if w == way]
+        return f'<div class="card"><h2 style="margin-top:0">{title}</h2><ul class="say">{"".join(rows)}</ul></div>' if rows else ""
+
+    words = say("more", "Do more of this") + say("less", "Do less of this")
+    if not words:
+        words = ('<div class="card"><h2 style="margin-top:0">Nothing stands out yet</h2><p class="muted">'
+                 + ("No day, time or hashtag is clearly above or below your usual." if r["rated"] else
+                    "There are too few posts to compare: each needs 5 others within 45 days.")
+                 + " Export a longer date range, or come back after a few more posts.</p></div>")
+    return (PAGE + f'<h1>Post trends</h1><p class="muted small">{plural(r["posts"], "post")} from {e(r["first"])} to {e(r["last"])}'
+            + (f' on {len(accts)} accounts: {e(", ".join(accts))}' if len(accts) > 1 else "") + f'</p><div class="grid">{words}</div>'
+            '<h2>Every hashtag, day and time</h2><p class="muted small">1.00x is an ordinary post for you, 2.00x is twice your usual views. '
+            f'Faded rows have fewer than {FEW} posts: too few to trust.</p><div class="grid">'
             + grid("Hashtags", "Hashtag", r["tags"], "No hashtags to compare.")
             + grid("Day of week", "Day", r["days"], "Not enough posts to judge yet.")
             + grid("Time of day", "Time", r["slots"], "Not enough posts to judge yet." if r["times"] else "No times of day in this file.")
-            + "</div>" + posts(f"Top {TOP} posts", r["top"], "No post could be judged yet: each needs 5 others within 45 days.")
-            + posts("Too new to judge", r["new"], "None.") + "</main>" + FIT + "</body></html>")
+            + f'</div><h2>Your {min(TOP, len(r["top"])) or ""} best posts</h2>'.replace("  ", " ")
+            + (posts(r["top"]) if r["top"] else '<p class="muted small">No post could be judged yet: each needs 5 others within 45 days.</p>')
+            + (f'<details><summary>Too new to judge ({plural(len(r["new"]), "post")})</summary>{posts(r["new"])}</details>' if r["new"] else "")
+            + '<details><summary>How this is worked out</summary><p class="small">A post\'s usual is the middle view count of the 15 nearest posts '
+            'on the same account within 45 days, so old and new posts, and big and small accounts, compare fairly. "Typical" is the middle result '
+            f'for that hashtag, day or time.</p><ul class="small">{notes}</ul></details></main>' + FIT + "</body></html>")
 
 
 def main():
@@ -253,9 +314,7 @@ def main():
     try:
         if src.stat().st_size > MAX_BYTES:
             raise ValueError("That file is over 5 MB. Export a shorter date range.")
-        data = src.read_bytes()  # UTF-16 (Excel's "Unicode text") says so in its first two bytes; the rest is UTF-8
-        utf16 = data[:2] in (b"\xff\xfe", b"\xfe\xff")
-        rows, info = load(data.decode("utf-16" if utf16 else "utf-8-sig", errors="replace"))
+        rows, info = load(read(src.read_bytes()))
         out = src.with_name("post-trends.html")
         out.write_text(html(report(rows, info)), encoding="utf-8")
     except (OSError, ValueError) as e:
@@ -290,6 +349,11 @@ def demo():
     assert r["slots"] == [["Morning 5-11", 32, 1.0, False], ["Midday 11-3", 32, 1.0, False], ["Evening 7-11", 5, 4.0, False]], r["slots"]
     page = html(r)
     assert "<script>alert" not in page and "&lt;script&gt;alert(1)&lt;/script&gt; friday" in page and page.isascii()
+    assert advice(r) == [("more", "Post on Fridays", 4.0, 5), ("more", "Post in the evening, 7-11", 4.0, 5), ("more", "Use #cats", 4.0, 5)], advice(r)
+    assert "<b>Post on Fridays.</b> 4.0 times your usual views, from 5 posts." in page and "(s)" not in page.split("</style>")[1]
+    slow = dict(r, days=[["Monday", 4, 0.5, False], ["Sunday", 2, 9.0, True]], slots=[], tags=[["#a", 9, 1.1, False]])
+    assert advice(slow) == [("less", "Post on Mondays", 0.5, 4)] and "Only 50% of your usual views, from 4 posts." in html(slow)
+    assert "Nothing stands out yet" in html(dict(slow, days=[]))
     assert "<title>Post trends</title>" in page and "sdaHeight" in page and "1,000,000" in page and "too new" in page
 
     yt = ["Content,Video title,Video publish time,Views", "Total,,,\"98,765\""]  # YouTube Studio: date only
@@ -303,6 +367,19 @@ def demo():
         return [{"caption": "", "tags": [], "when": day0 + dt.timedelta(days=gap * k), "timed": False, "views": 100, "account": ""} for k in range(n)]
     assert [report(spaced(n))["rated"] for n in (8, 9)] == [0, 6] and report(spaced(9, 46))["rated"] == 0
     assert "no captions" in report(spaced(9))["notes"][0]
+    packed = io.BytesIO()
+    with zipfile.ZipFile(packed, "w") as z:
+        z.writestr("Chart data.csv", "Date,Views\n2026-01-01,1"), z.writestr("Table data.csv", "\n".join(yt))
+    assert read(packed.getvalue()) == "\n".join(yt)
+    with zipfile.ZipFile(packed := io.BytesIO(), "w") as z:
+        z.writestr("xl/workbook.xml", "")
+    for bad, why in ((b"PK not a zip", ".zip"), (b"PK\5\6" + bytes(18), "no CSV"), (packed.getvalue(), "Excel")):  # damaged, empty, .xlsx
+        try:
+            read(bad)
+        except ValueError as e:
+            assert why in str(e), e
+        else:
+            raise AssertionError(bad)
     for bad in ("Name,Score\nx,1", "Publish time,Views\nsoon,12\n2026-01-01,", "x" * (MAX_BYTES + 1), "Date,Views\n\"x\0"):
         try:
             load(bad)

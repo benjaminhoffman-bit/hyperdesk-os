@@ -31,24 +31,24 @@ What works out of the box
 -------------------------
 - Chat with the local model.
 - Documents: attach a PDF, Word, Excel or PowerPoint file and ask about it.
-- Knowledge: notes you save, which HyperDesk uses in its answers.
-- Post trends (Analytics page): pick a CSV of your posts exported from
-  TikTok Studio, YouTube Studio or Meta Business Suite to see which
-  hashtags, days and times did best. The file stays on this PC.
+- What the AI knows: notes you save, which HyperDesk uses in its answers.
+- Post trends: drop in an export of your posts from TikTok Studio,
+  YouTube Studio or Meta Business Suite to see which hashtags, days and
+  times did best. The page shows how to get the file. It stays on this PC.
 - Game Mode (Start menu): before a game, asks the apps you tick to close
   (each one can ask you to save first) and stops the local AI.
 
 Optional, if you want them:
 - Claude Code, if you have a Claude plan. Install it and sign in, and you
   can pick Claude for bigger questions. Auto never sends anything to it.
-- A free cloud tier: get a free Groq API key (console.groq.com) and save it
-  in Apps & APIs, Free cloud. For another OpenAI-compatible provider, change
+- Free online AI: get a free Groq API key (console.groq.com) and save it
+  in Settings, Connections. For another OpenAI-compatible provider, change
   url and model under [free] in
   %LOCALAPPDATA%\HyperDesk\AgentOS\config.toml.
-- A Gemini key and model ID (from Google AI Studio), also in Apps & APIs.
-- Quick edit (Video page): cuts the pauses out of a recording, plus typed
+- A Gemini key (from Google AI Studio), also in Settings, Connections.
+- Quick edit: cuts the pauses out of a recording, plus typed
   edits like "trim start 5" or "cut 2:10-2:40". No AI. It needs FFmpeg:
-  run  winget install Gyan.FFmpeg  then reopen HyperDesk.
+  run  winget install Gyan.FFmpeg  then press Check again on that page.
 - Lights (Start menu): one color for your RGB, through OpenRGB
   (openrgb.org). In OpenRGB's SDK Server tab keep host 127.0.0.1 and
   port 6742, click Start Server, then Rescan in Lights.
@@ -82,4 +82,4 @@ Contact
 silvades.com
 benjaminhoffman@silvades.com
 
-Build 2026-12-21
+Build 2026-12-22

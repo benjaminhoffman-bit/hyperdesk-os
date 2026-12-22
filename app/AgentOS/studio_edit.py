@@ -177,7 +177,7 @@ def speech_gpu_check():
     # Unlike Ollama, this separate worker cannot automatically evict resident models.
     code, free = a.run(['nvidia-smi', '--query-gpu=memory.free', '--format=csv,noheader,nounits'], 10)
     if code or not free.strip().isdigit() or int(free.strip()) < 6500:
-        raise ValueError('Whisper needs 6.5 GB of free graphics memory. Unload other models on the Models page and retry; your recording is saved.')
+        raise ValueError('Whisper needs 6.5 GB of free graphics memory. Press Free the graphics card in the status menu and try again; your recording is saved.')
 
 
 def edit(rid):

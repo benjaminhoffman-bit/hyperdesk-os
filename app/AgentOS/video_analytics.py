@@ -11,7 +11,7 @@ from urllib.parse import urlsplit
 
 
 WINDOWS = (7, 28, 90)
-MAX_VIDEOS = 300
+MAX_VIDEOS = 5000  # the page searches and sorts them itself: about 0.7 KB each
 PLATFORMS = {"youtube": "YouTube", "instagram": "Instagram", "tiktok": "TikTok"}
 DAILY_METRICS = {"youtube": "views", "instagram": "views", "tiktok": "views_total"}
 # 2026-11-11: TikTok's saved total carries today's date, Instagram's newest day is yesterday and YouTube's is two or
@@ -90,7 +90,7 @@ def _channels(db, *newest):
         start, end, previous_start, previous_end = (day - lag for day in newest)  # this channel's own window (see LAG)
         current = {d: v for d, v in primary.items() if start <= d <= end}
         previous = {d: v for d, v in primary.items() if previous_start <= d <= previous_end}
-        notes = [f"This window ends on {end}, the latest day this channel has reported."] if lag else []
+        notes = [f"These days end on {end}, the last one this channel has reported."] if lag else []
         if platform == "tiktok":
             views = _snapshot_gain(primary, start, end)
             previous_views = _snapshot_gain(primary, previous_start, previous_end)
@@ -99,7 +99,7 @@ def _channels(db, *newest):
                      for d in sorted(current) if d - dt.timedelta(days=1) in primary
                      and primary[d] >= primary[d - dt.timedelta(days=1)]]
             coverage_days = len(trend)
-            notes.append("TikTok views are changes between saved totals; period gains need both boundary snapshots.")
+            notes.append("TikTok gives only a running total, so views a day are worked out from one day to the next.")
         else:
             views = _sum(current.values())
             # Sparse daily API data can omit zero days. Expose observed days and
@@ -111,13 +111,13 @@ def _channels(db, *newest):
             trend = [{"date": str(d), "views": v} for d, v in sorted(current.items())]
             coverage_days = len(current)
             if platform == "instagram":
-                notes.append("Instagram channel views include all account content, including feed posts.")
+                notes.append("Instagram views count everything on the account, feed posts too.")
         if coverage_days < (end - start).days + 1:
-            notes.append(f"{coverage_days} observed days in this window; missing days are not filled with zero.")
+            notes.append(f"{coverage_days} of {(end - start).days + 1} days have numbers. A missing day is left out, not counted as zero.")
         if latest and latest < end:
-            notes.append(f"Latest channel data: {latest}; platform reporting can lag.")
+            notes.append(f"The newest numbers are from {latest}. Sites can report a few days late.")
         if not comparison_available:
-            notes.append("Period comparison is unavailable until both windows have complete coverage.")
+            notes.append("No comparison with the days before yet: some days are missing.")
         def period(metric):
             return _sum(v for d, v in account_metrics.get(metric, {}).items() if start <= d <= end)
         watch_minutes = period("watch_minutes")
@@ -237,11 +237,11 @@ def build_report(db_path, days=28):
             trend[point["date"]] = trend.get(point["date"], 0) + point["views"]
     def combined(metric):
         return _sum(p[metric] for p in reporting) if reporting and all(p[metric] is not None for p in reporting) else None
-    coverage = ["Channel charts show observed account views; platform view definitions differ.",
-                "Video library metrics are lifetime totals at each saved snapshot, independent of the selected window.",
-                "Video period gains require snapshots exactly one selected window apart. Missing baselines stay unavailable.",
-                "Engagement is available likes + comments + shares + saves, divided by views; available actions differ by platform.",
-                "Per-video watch time, retention, completion and thumbnail click rate are not collected by this sync."]
+    coverage = ["Each site counts a view its own way, so compare a channel with itself.",
+                "Views, likes, comments and shares are all-time totals. The last column is what a video gained in the days you picked.",
+                "A dash means the site does not report that number, or it was not saved on the day the count starts from.",
+                "Engagement is likes, comments, shares and saves per 100 views, as far as the site reports them.",
+                "Watch time and thumbnail clicks are not read for single videos."]
     coverage.extend(f"{p['label']} {p['account']}: {note}" for p in channels for note in p["notes"])
     comparison_available = bool(reporting) and all(p["comparison_available"] for p in reporting)
     report.update({"available": bool(channels or videos), "message": "Saved analytics; no new sync was started.",

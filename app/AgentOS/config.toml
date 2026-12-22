@@ -26,10 +26,10 @@ min_free_vram_mib = 0
 
 [free]
 # Free cloud models: the tier between this PC and Claude. Groq's free tier works once its key (console.groq.com) is
-# saved in HyperDesk (Apps & APIs, Free cloud). For another OpenAI-compatible free tier, change url and model here.
+# saved in HyperDesk (Settings, Connections). For another OpenAI-compatible free tier, change url and model here.
 url = "https://api.groq.com/openai/v1"
 model = "openai/gpt-oss-120b"
-# false: only when you pick Free cloud. Free tiers may train on what they are sent, so nothing goes there by itself.
+# false: only when you pick Free online AI. Free tiers may train on what they are sent, so nothing goes there by itself.
 auto = false
 
 [voice]
