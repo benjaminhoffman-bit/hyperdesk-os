@@ -1124,7 +1124,7 @@ def check_source():
         except (SyntaxError, ValueError, OSError) as e:
             return (FAIL, f"{p.name} line {getattr(e, 'lineno', None) or '?'}: {getattr(e, 'msg', None) or e}",
                     "That file cannot start. Put back its last good version (Home Base: Undo last update).")
-    return PASS, f"{len(files)} Python files compile", ""
+    return PASS, f"all {len(files)} program files can start", ""
 
 
 def left_over(name: str) -> bool:
@@ -1222,7 +1222,7 @@ def doctor_checks(cfg: dict) -> list[tuple[str, str, str, str]]:
     if "share" in cfg:  # a friend's PC has no git, cloud agents, OmniRoute, Ben's bin or Open WebUI: these only alarm
         checks = [c for c in checks if c[0] not in {"git", "omni-bind", "game-guard", "claude", "codex", "api-keys",
                                                    "graphify", "browser", "voice", "free", "opencode", "repair-models",
-                                                   "helpers", "daily-update", "self-repair"}]  # nor updates or repair
+                                                   "helpers", "git-state", "daily-update", "self-repair"}]  # nor updates or repair
     results = []
     for name, check in checks:
         try:

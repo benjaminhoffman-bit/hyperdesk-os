@@ -14,7 +14,7 @@ function Fail($why) {
   if ($Uninstall -and -not $Unattended) { [void](Read-Host 'Press Enter to close') }  # Install.cmd pauses for an install
   exit 1
 }
-trap { Fail "Stopped: $($_.Exception.Message)" }
+trap { Fail "Stopped: $($_.Exception.Message)$(if ($Uninstall) { ' Close what is using it, then run this again.' })" }
 function Step($text) { Write-Host "`n$text" -ForegroundColor Cyan }
 # Runs a native program silently and says whether it worked. Native programs do not throw; 5.1 turns redirected
 # stderr into errors, so this one call runs with Continue.
@@ -58,7 +58,7 @@ $Target = [IO.Path]::GetFullPath($Target).TrimEnd('\')
 
 if ($Uninstall) {
   # Never delete an arbitrary folder: only one with this install's layout (a developer copy has no Uninstall.cmd).
-  if (-not ((Test-Path "$Target\AgentOS\hyperdesk.pyw") -and (Test-Path "$Target\Uninstall.cmd"))) {
+  if (-not (((Test-Path "$Target\AgentOS\hyperdesk.pyw") -or (Test-Path "$Target\installed.txt")) -and (Test-Path "$Target\Uninstall.cmd"))) {
     Fail "$Target does not look like a HyperDesk OS install. Nothing was removed."
   }
   if (-not (Test-Path "$Target\installed.txt")) { Fail 'This looks like the unzipped installer, not the install. Use Start menu, Uninstall HyperDesk.' }  # only the install step writes it
@@ -118,10 +118,19 @@ if ($gb -lt 15) {
 
 Step "3. Copying HyperDesk to $Target"
 $cfg = "$Target\AgentOS\config.toml"
-$kept = ''  # a reinstall keeps the name; the new config.toml replaces the rest
-if (Test-Path $cfg) { $m = [regex]::Match([IO.File]::ReadAllText($cfg), '(?m)^name = "([^"\r\n]*)"'); if ($m.Success) { $kept = $m.Groups[1].Value } }
+$kept = ''; $old = ''; $free = ''  # a reinstall keeps the name and the free AI's address (its saved key goes there); the new config.toml replaces the rest
+$at = '(?ms)(?<=^\[free\][^\[]*?)^url = "[^"\r\n]*"\r?\nmodel = "[^"\r\n]*"'
+if (Test-Path $cfg) {
+  $old = [IO.File]::ReadAllText($cfg)
+  $m = [regex]::Match($old, '(?m)^name = "([^"\r\n]*)"'); if ($m.Success) { $kept = $m.Groups[1].Value }
+  $free = [regex]::Match($old, $at).Value
+}
 if ($Source -ne $Target) {
-  if (Test-Path $cfg) {  # the new config.toml replaces the old one (a newer zip may add required keys)
+  if ((Test-Path $Target) -and @(Get-ChildItem -LiteralPath $Target -Force).Count -and -not (Test-Path "$Target\installed.txt") -and -not (Test-Path "$Target\AgentOS\hyperdesk.pyw")) {
+    Fail "$Target already holds other files, and uninstalling HyperDesk deletes its whole folder. Pick an empty or new folder."
+  }
+  $bare = { param($t) $t -replace '\r' -replace '(?m)^name = "[^"\n]*"' -replace $at }  # but for the two things carried over
+  if ($old -and (& $bare $old) -cne (& $bare ([IO.File]::ReadAllText("$Source\AgentOS\config.toml")))) {  # not on a second run: it would replace the .bak that holds the changes
     Copy-Item -LiteralPath $cfg "$cfg.bak" -Force
     Write-Host "  Your old settings are in $cfg.bak: copy any changes you made (games, [free], [jobs]) back into config.toml."
   }
@@ -139,7 +148,9 @@ if (-not $Name) { $Name = $kept }
 if (-not $Name -and -not $Unattended) { $Name = Read-Host "  What should HyperDesk call you? (Enter for $env:USERNAME)" }
 $Name = Clean $Name
 if (-not $Name) { $Name = Clean $env:USERNAME }
-[IO.File]::WriteAllText($cfg, ([IO.File]::ReadAllText($cfg) -replace '(?m)^name = "[^"\r\n]*"', "name = `"$Name`""), $utf8)
+$text = [IO.File]::ReadAllText($cfg) -replace '(?m)^name = "[^"\r\n]*"', "name = `"$Name`""
+if ($free) { $text = [regex]::Replace($text, $at, [Text.RegularExpressions.MatchEvaluator]{ $free }) }
+[IO.File]::WriteAllText($cfg, $text, $utf8)
 Write-Host "  HyperDesk will call you $Name"
 
 Step '5. Ollama (runs the models on this PC)'

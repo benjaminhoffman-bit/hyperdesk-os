@@ -492,6 +492,13 @@ body:has(.composer.drop) .an-drop { border-color: var(--accent); background: var
 .smcard:hover { border-color: var(--accent) } .smcard .smtitle { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0 10px; align-items: baseline; font-size: 16px }
 .smcard .smstate { display: flex; gap: 9px; align-items: baseline; font-size: 14px } .smcard .big { font: 600 28px/1.1 var(--disp) } .smcard svg { width: 100%; height: 28px }
 .smneed { margin-bottom: 18px }
+.swlist { margin: 0 0 22px } .list .swrow { flex-wrap: wrap; gap: 8px 14px } .swrow .grow { min-width: 220px }
+/* page: mysite */
+.mstop { margin: 0 0 24px; border-color: var(--accent) } .mstop.down { border-color: var(--warn) } .mstop .swrow { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px }
+.hols { display: grid; grid-template-columns: repeat(auto-fill, minmax(215px, 1fr)); gap: 10px; margin: 0 0 24px }
+.hol { display: flex; flex-direction: column; border: 1px solid var(--line); border-radius: var(--r); background: var(--side); overflow-wrap: anywhere } .hol.on { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent) }
+.hol > button { flex: 1; padding: 12px 14px 8px; text-align: left; border-radius: var(--r) } .hol > button:not([disabled]):hover { background: var(--raise) } .hol b, .hol span { display: block } .hol span { font-size: 13px; color: var(--muted) } .hol.on b { color: var(--accent) }
+.hol > button[disabled] b { color: var(--muted) } .hol .small { padding: 0 14px 10px }
 /* page: leads */
 #ldneed .need { margin: 0 0 18px } #lfdash { width: 100%; height: max(560px, calc(100vh - 250px)); border: 0; display: block } #lfdash[hidden] { display: none }
 .ldmail { border-bottom: 1px solid var(--line) } .ldmail > summary { display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: baseline; padding: 10px 8px; cursor: pointer; font-size: 14.5px } .ldmail > summary:hover { background: var(--side) }
@@ -681,6 +688,7 @@ const I = {  // icons, one stroke style
   apps: '<rect x="3" y="3" width="7.5" height="7.5" rx="1.5"/><rect x="13.5" y="3" width="7.5" height="7.5" rx="1.5"/><rect x="3" y="13.5" width="7.5" height="7.5" rx="1.5"/><rect x="13.5" y="13.5" width="7.5" height="7.5" rx="1.5"/>',
   activity: '<path d="M3 12h4l3-8 4 16 3-8h4"/>',
   analytics: '<path d="M3 20h18M6 16v-4M11 16V8M16 16v-6M20 16V5"/>',
+  mysite: '<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c3 3 3 15 0 18M12 3c-3 3-3 15 0 18"/>',
   sites: '<rect x="3" y="4" width="18" height="13" rx="2"/><path d="M8 21h8M12 17v4M6 11h3l2-3 2 5 2-2h3"/>',
   leads: '<circle cx="10.5" cy="10.5" r="6.5"/><path d="m20 20-4.8-4.8M8 10.5h5M10.5 8v5"/>',
   pricing: '<path d="M3 3h8l10 10-8 8L3 11z"/><circle cx="7.5" cy="7.5" r="1.5"/>',
@@ -740,7 +748,8 @@ async function act(payload, quiet) {  // true when the server accepted it, so ca
     if (!quiet) toast(r.message || "Done");
     poll();
     return true;
-  } catch (e) { toast(e.message.replace(/^Busy: wait for “(.*)” to finish\.$/, (_, t) => `Wait for this to finish first: ${cmdName(t)}`), true); return false; }
+  } catch (e) { if (S?.stale && /not part of this build|unknown action/.test(e.message)) return JS.restart(), false;
+    toast(e.message.replace(/^Busy: wait for “(.*)” to finish\.$/, (_, t) => `Wait for this to finish first: ${cmdName(t)}`), true); return false; }
 }
 
 // ---------- errors the self-check can see (2026-11-11): what breaks in this page goes to HyperDesk's error log through
@@ -925,13 +934,15 @@ function statusMenu(anchor) {
 const STOPALL = () => pc("share") ? "Stop all AI? Ollama, anything it is working on and HyperDesk itself close." : "Stop all AI? Ollama, Open WebUI, ComfyUI, OmniRoute, anything they are working on and HyperDesk itself close. Nothing comes back until you open it again.";
 
 // ---------- sidebar: tools behind it, then the conversations
-const TOOLS = {clients: "Clients", inbox: "Inbox", books: "Books", crm: "Contacts", voicemail: "Calls & voicemail", knowledge: "What the AI knows", projects: "Projects", tasks: "Changes", images: "Pictures", studio: "Record", video: "Video editor", finals: "Finished videos", analytics: "Analytics", sites: "Websites", leads: "Leads", pricing: "Pricing", locations: "Shoot locations", radios: "Crew radios", myapps: "My apps", models: "AI models", apps: "Connections", activity: "AI usage", system: "Settings"};
+const TOOLS = {
+  knowledge: "What the AI knows", projects: "Projects", tasks: "Changes", images: "Pictures", studio: "Record", video: "Video editor", finals: "Finished videos", analytics: "Analytics", sites: "Websites", models: "AI models", apps: "Connections", activity: "AI usage", system: "Settings"};
 // what else a page goes by in Search: its old name, and words for what is on it
-const ALSO = {pricing: "saved quotes price a job estimate rates invoice", leads: "lead finder outreach emails prospects customers", sites: "all websites monitor uptime traffic visits google client report", finals: "animations finals renders", analytics: "video & site analytics views tiktok youtube instagram sync sources automatic updates", images: "images photos draw generate comfyui",
-  studio: "my recordings record & clip webcam camera microphone screen gaming obs takes", video: "my edits highlights cut silence captions audio download drone card", locations: "map shoot spots drone airspace", myapps: "print station bambu slicer print desk programs", radios: "channels gmrs", clients: "books businesses silvaccount add a client", crm: "crm customers people", inbox: "messages emails orders receipts", books: "accounting bookkeeping ledger money bank rows post sales", voicemail: "phone answering machine",
-  knowledge: "knowledge memory context skills handoffs remember", projects: "folders repos claude code", tasks: "tasks updates apply undo improve", activity: "activity history tokens cost paid api cap", models: "models ollama local ai graphics web search internet online", apps: "apps & apis gemini key services browsers open webui", system: "system look theme colors dark light microphone health updates version backup"};
+const ALSO = {
+  finals: "animations finals renders", analytics: "video & site analytics views tiktok youtube instagram sync sources automatic updates", images: "images photos draw generate comfyui",
+  studio: "my recordings record & clip webcam camera microphone screen gaming obs takes", video: "video my edits highlights cut trim silence pauses captions audio download drone card",
+  knowledge: "knowledge notes memory context skills handoffs remember", projects: "folders repos claude code", tasks: "tasks updates apply undo improve", activity: "activity history tokens cost paid api cap", models: "models ollama local ai graphics web search internet online", apps: "apps & apis gemini key services browsers open webui", system: "system look theme colors dark light microphone health updates version backup"};
 // The sidebar's groups. They fold, and stay the way you left them; opening a page opens its group
-const GROUPS = [["Business", ["pricing", "leads", "myapps", "radios"]], ["Websites", ["sites"]], ["SilvAccount", ["clients", "inbox", "books", "crm", "voicemail"]],
+const GROUPS = [
   ["Video & pictures", ["studio", "video", "finals", "images", "locations", "analytics"]], ["AI & this PC", ["knowledge", "projects", "activity", "system"]]];
 // Pages that share one sidebar row, drawn as tabs under the title: [page, its own tab or "", the name on the tab]
 const STRIPS = [[["projects", "", "Projects"], ["tasks", "", "Changes"]],
@@ -946,8 +957,10 @@ function strip() {
   return `<nav class="atabs" aria-label="${esc(TOOLS[rowOf(page)])}">${s.map(([p, t, name]) => { const on = p === page && (!t || t === at), n = t === "health" ? todo : p === "tasks" ? S?.awaiting : 0;
     return `<button data-page="${p}"${t ? ` data-tab="${t}"` : ""} class="${on ? "on" : ""}"${on ? ' aria-current="page"' : ""}>${name}${n ? `<span class="n">${n}</span>` : ""}</button>`; }).join("")}</nav>`;
 }
-let navOpen = ["Business", "Websites"];
-try { navOpen = JSON.parse(localStorage.getItem("navopen") || "null") || navOpen; } catch {}
+let navOpen = ["Business", "My website", "Websites"];
+try {
+  navOpen = JSON.parse(localStorage.getItem("navopen") || "null") || navOpen;
+} catch {}
 function navSet(label, open) {
   if (!label || navOpen.includes(label) === open) return;
   navOpen = open ? [...navOpen, label] : navOpen.filter(x => x !== label);
@@ -955,12 +968,13 @@ function navSet(label, open) {
 }
 function toolsHtml() {
   const at = rowOf(page), one = page === "sites" && VIEWS.sites.one ? VIEWS.sites.site : "";
-  const row = k => `<button class="row ${at === k && !one ? "on" : ""}" data-page="${k}" ${at === k && !one ? 'aria-current="page"' : ""}>${icon(k)}<span>${k === "sites" ? "All websites" : esc(TOOLS[k])}</span>${k === "projects" && S?.awaiting ? `<span class="n">${S.awaiting}</span>` : ""}</button>`
+  const mine = hides("mysite") ? "" : (siteNav || []).find(s => s.own)?.id;  // his own site's numbers belong to its own row
+  const lit = k => k === "mysite" ? at === k || !!one && one === mine : at === k && !one;
+  const row = k => `<button class="row ${lit(k) ? "on" : ""}" data-page="${k}" ${lit(k) ? 'aria-current="page"' : ""}>${icon(k)}<span>${k === "sites" ? "All websites" : esc(TOOLS[k])}</span>${k === "projects" && S?.awaiting ? `<span class="n">${S.awaiting}</span>` : ""}</button>`
     // each website gets its own row under All websites: it opens the same page on that site
-    + (k === "sites" ? (siteNav || []).map(s => `<button class="row sub ${one === s.id ? "on" : ""}" data-page="sites" data-site="${esc(s.id)}" ${one === s.id ? 'aria-current="page"' : ""}><span>${esc(s.name)}</span></button>`).join("") : "");
+    + (k === "sites" ? (siteNav || []).filter(s => s.id !== mine).map(s => `<button class="row sub ${one === s.id ? "on" : ""}" data-page="sites" data-site="${esc(s.id)}" ${one === s.id ? 'aria-current="page"' : ""}><span>${esc(s.name)}</span></button>`).join("") : "");
   if (pc("share")) return ["video", "analytics", "knowledge", "images", "system"].filter(k => !hides(k)).map(row).join("");  // the lite build is short enough to need no groups
-  return GROUPS.map(([label, keys]) => [label, keys.filter(k => !hides(k))]).filter(([, keys]) => keys.length)
-    .map(([label, keys]) => `<details class="nav" data-group="${esc(label)}" ${navOpen.includes(label) ? "open" : ""}><summary><span>${esc(label).replace("SilvAccount", 'Silv<b class="sa">A</b>ccount')}</span>${keys.includes("projects") && S?.awaiting ? '<i class="n"></i>' : ""}</summary>${keys.map(row).join("")}</details>`).join("");
+  return "";
 }
 
 let paidApi = null;  // drawPaid(), at the end of this script
@@ -983,7 +997,7 @@ async function loadThreads() {
   threadList = await api("threads").catch(() => threadList);
   for (const t of threadList) if (was.includes(t.id) && !t.busy) fresh.add(t.id);
   if (!page) fresh.delete(thread);
-  put($("#threads"), threadList.map(t => `<div class="thread"><button class="row ${t.id === thread && !page ? "on" : ""}" data-js="openthread" data-id="${esc(t.id)}" title="${esc(t.title)}">${t.busy ? '<span class="busydot" title="Working"></span>' : fresh.has(t.id) ? '<span class="newdot" title="Answered"></span>' : ""}<span>${esc(t.title)}</span>${t.updated ? `<small>${ago(when(t.updated)).replace(" ago", "")}</small>` : ""}</button><button class="del" data-js="delthread" data-id="${esc(t.id)}" aria-label="Delete chat: ${esc(t.title)}" title="Delete">${icon("x", "width:14px;height:14px")}</button></div>`).join("")
+  put($("#threads"), threadList.slice(0, 100).map(t => `<div class="thread"><button class="row ${t.id === thread && !page ? "on" : ""}" data-js="openthread" data-id="${esc(t.id)}" title="${esc(t.title)}">${t.busy ? '<span class="busydot" title="Working"></span>' : fresh.has(t.id) ? '<span class="newdot" title="Answered"></span>' : ""}<span>${esc(t.title)}</span>${t.updated ? `<small>${ago(when(t.updated)).replace(" ago", "")}</small>` : ""}</button><button class="del" data-js="delthread" data-id="${esc(t.id)}" aria-label="Delete chat: ${esc(t.title)}" title="Delete">${icon("x", "width:14px;height:14px")}</button></div>`).join("")
     || '<div class="faint small" style="padding:4px 10px">Your chats show up here.</div>');
 }
 
@@ -1250,7 +1264,7 @@ async function whereMenu(anchor, all) {
   const size = m => `${m.params || gb(m.size) + " GB"}${m.vram ? " · ready" : ""}`;
   openMenu(anchor, all ? `<div class="hd">AI on this PC</div>${some.map(m => item("model:" + m.name, m.name, size(m))).join("") || '<div class="block muted">None found. Settings › Health says what is missing.</div>'}${chat.length ? `<div class="sep"></div><div class="hd">Unrestricted chat</div>${chat.map(m => item("model:" + m.name, m.name, m.params || "")).join("")}` : ""}`
     : '<div class="hd">Who answers</div>' + item("auto", "Auto", "picks for each request") + item("local", "This PC", "private, free") + (some.length > 1 ? item("team", "Local team", "three local answers in one, slower") : "")
-    + (hides("claude") ? "" : item("cloud", "Claude", "your Claude plan")) + (S?.free && !S.free.why ? item("free", "Free online AI", "no files, no saved notes") : "") + (set.gemini ? item("gemini", "Gemini", "your Google key") : "")
+    + (hides("claude") ? "" : item("cloud", "Claude", "your Claude plan")) + (S?.free && !S.free.why ? item("free", "Free online AI", "gets this chat, never your files") : "") + (set.gemini ? item("gemini", "Gemini", "your Google key") : "")
     + (hides("improve") ? "" : item("improve", "Improve HyperDesk", "changes this app")) + `<div class="sep"></div><button class="mi" data-js="wheremodels"><span class="tick"></span>Choose a model…<small>${models.length} on this PC</small></button>`, "up");
 }
 
@@ -1949,12 +1963,12 @@ const VIEWS = {
       show(`<div class="setpage">${head("Connections", lite ? "Optional. HyperDesk works without any of these." : "The online AI accounts and helper programs HyperDesk uses.")}
         <h2>${lite ? "Claude" : "Your AI accounts"}</h2><div id="acloud"></div>
         <h2>Free online AI</h2><div class="surface" id="afree"><p class="setsay" id="afreest"></p>
-          <p>A bigger AI on the internet, at no cost. ${lite ? "Pick it beside the message box to use it." : "It answers when Claude is at its limit or a game is running."} It gets what you type, and free services may learn from it. Your files and your saved notes are never sent.</p>
+          <p>A bigger AI on the internet, at no cost. ${lite ? "Pick it beside the message box to use it." : "It answers when Claude is at its limit or a game is running."} It gets what you type and the earlier messages in that chat, and free services may learn from them. Your files and the notes themselves are never sent, but an answer that used a note is part of the chat.</p>
           ${key("freekey", "Free online AI key", "freekey")}
           ${groq ? `<p>${out("Get a free key from Groq", "https://console.groq.com/keys")}</p>` : `<details class="disclosure"><summary>How to set this up</summary><ol class="small muted"><li>Start the free AI router below and press Open.</li><li>In it, add free providers: Gemini AI Studio, Groq, OpenRouter, NVIDIA NIM.</li><li>Make a combo named <b>free</b> that lists their models.</li><li>Create an API key there and paste it above.</li></ol>
           <p class="note warn">Never connect a Claude or ChatGPT subscription login to the router (OmniRoute) or any other gateway: Anthropic's terms do not allow it.</p></details>`}</div>
         <h2>Gemini</h2><div class="surface"><p class="setsay" id="agem"></p>
-          <p>Google's AI, with your own key. It gets what you type, never your files or saved notes. Google charges for it only if billing is on in your Google project.</p>
+          <p>Google's AI, with your own key. It gets what you type and the last few messages in that chat, never your files or the notes themselves. Google charges for it only if billing is on in your Google project.</p>
           ${key("geminikey", "Gemini key", "geminisave")}<p>${out("Get a key from Google AI Studio", "https://aistudio.google.com/apikey")}</p>
           <details class="disclosure"><summary>Use another Gemini model</summary><div class="field"><label for="geminimodel">Model name from Google AI Studio</label><input id="geminimodel" value="${esc(this.mode.model || 'gemini-flash-latest')}"></div></details></div>
         <div id="asvc"></div></div>`);
@@ -2074,7 +2088,7 @@ const VIEWS = {
         ${lite ? `<div class="bar"><a class="btn" href="https://github.com/benjaminhoffman-bit/hyperdesk-os/releases/latest" target="_blank" rel="noopener noreferrer">Get the newest version</a>${btn("Open HyperDesk's folder", {do: "folder.open", name: "AgentOS"}, "btn quiet")}</div>
         <p class="muted">A question or a problem? Write to <a href="mailto:benjaminhoffman@silvades.com">benjaminhoffman@silvades.com</a>.</p>
         <details class="disclosure"><summary>What leaves this PC</summary><ul><li>Your chats, saved notes and settings stay in HyperDesk's folder on this PC.</li><li>Web search, when you switch it on, sends a search made from your question to Bing and opens up to two public pages. Attached files and saved notes are not part of it.</li>
-          <li>Claude, free online AI and Gemini get what you type only when you connect them and pick them. Attached files and saved notes never go to free online AI or Gemini.</li><li>The SilvaDes ads are part of the app. Nothing is downloaded for them; a click opens the page in your browser.</li></ul></details>
+          <li>Claude, free online AI and Gemini get what you type and the earlier messages in that chat, only when you connect them and pick them. Attached files and the notes themselves never go to free online AI or Gemini.</li><li>The SilvaDes ads are part of the app. Nothing is downloaded for them; a click opens the page in your browser.</li></ul></details>
         <details class="disclosure"><summary>More tools in the Start menu</summary><ul><li><b>HyperDesk Home Base</b>: checks this PC and stops the AI, also when HyperDesk itself won't open.</li><li><b>HyperDesk Game Mode</b>: closes what a game doesn't need and frees the graphics card.</li><li><b>HyperDesk Lights</b>: one color for your PC's lights, through OpenRGB.</li></ul></details>
         <details class="disclosure"><summary>Uninstall</summary><p>In the Start menu, pick <b>Uninstall HyperDesk</b>. It removes HyperDesk with your chats, your saved notes, and the files and videos it made, so move what you want to keep first. Ollama, Python and the AI model stay.</p></details>` : ""}</div>`);
       micList().catch(() => {});

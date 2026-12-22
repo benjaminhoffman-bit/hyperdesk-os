@@ -265,6 +265,7 @@ def hidden(cfg: dict) -> list[str]:
     lite = "share" in cfg
     lacks = {"analytics": not lite and not (ANALYTICS / "sda.py").exists(), "images": "ComfyUI" not in a.SERVICES,
              "sites": lite or not (SITES / "sitemon.py").exists(), "pricing": not pricing(cfg), "locations": not pricing(cfg), "radios": not pricing(cfg) or not (ASSETS / "radio-guide.html").exists(), "myapps": not myapps(cfg),
+             "mysite": SHARED or lite or not (a.ROOT / "site_switch.py").exists(),
              "leads": lite or not (LEADS / "leads.py").exists(), "finals": lite or not FINALS.is_dir(),
              "studio": lite or not shutil.which("ffmpeg"), "improve": not (a.ROOT / ".git").exists(), "updates": lite,
              "projects": lite, "tasks": lite, "activity": lite,
@@ -1566,7 +1567,9 @@ def route_one(cfg: dict, text: str, prefer: str = "auto", files: list[Path] | tu
                 "why": f"a change in {repo}: Agent OS picks the level and the agent, ends at your merge"}
     if item := file_item(cfg, text, files):
         return item
-    if IMAGE_WORDS.search(text) and (REQUEST.match(text) or not QUESTION.match(text)):  # a question gets an answer
+    # no ComfyUI here: only a plain "draw me a llama" is told so; a word like "paint" further on is an ordinary question
+    asks = IMAGE_WORDS.search if "ComfyUI" in a.SERVICES else IMAGE_WORDS.match
+    if asks(text) and (REQUEST.match(text) or not QUESTION.match(text)):  # a question gets an answer
         return {"kind": "image", "route": "image", "model": "sdxl", "why": "a picture: SDXL on this PC's GPU"}
     if WEB_WORDS.search(text):
         # local web search when it is on and a local model can run now; Auto otherwise falls through to research
@@ -2067,7 +2070,7 @@ def threads() -> list[dict]:
         t = found.setdefault(tid, {"id": tid, "title": text[:90], "started": created, "updated": created})
         t["updated"] = created
     busy = {j.thread for j in list(JOBS.values()) if j.state in ("queued", "running")}
-    return [dict(t, busy=t["id"] in busy) for t in sorted(found.values(), key=lambda t: t["updated"], reverse=True)][:100]
+    return [dict(t, busy=t["id"] in busy) for t in sorted(found.values(), key=lambda t: t["updated"], reverse=True)]
 
 
 def thread_jobs(tid: str) -> list[dict]:
@@ -2337,7 +2340,7 @@ def site_monitor(site: str = "", with_page: bool = False) -> dict:
     found: dict = {}
     with contextlib.suppress(OSError, tomllib.TOMLDecodeError):  # no sites.toml yet, or one half-edited by hand
         found = tomllib.loads((SITES / "sites.toml").read_text(encoding="utf-8"))
-    sites = [{"id": k, "name": str(v.get("name") or k), "url": str(v.get("url", "")), "theme": str(v.get("theme", ""))}
+    sites = [{"id": k, "name": str(v.get("name") or k), "url": str(v.get("url", "")), "theme": str(v.get("theme", "")), "own": bool(v.get("own"))}
              for k, v in found.items() if isinstance(v, dict) and SITE_ID.fullmatch(k)]
     ids = [s["id"] for s in sites]
     pick = site if site in ids else (ids[0] if ids else "")
@@ -2860,7 +2863,7 @@ def act(cfg: dict, body: dict) -> str:
         video = Path(RUNNER.proc.args[2]).resolve()  # quick_edit.py's and silvades_edit.py's first argument
         RUNNER.stop(RUNNER.title)
         project = quick_edit.project_dir(video) if QUICK else FOLDERS["videos"] / video.stem
-        for parts in (project / "parts", *project.glob("*_parts")):  # its half-made pieces: gigabytes nobody would find
+        for parts in ([project / "parts"] if QUICK else [project / "parts", *project.glob("*_parts")]):  # its half-made pieces: gigabytes nobody would find
             for _ in range(10):  # ffmpeg lets go of them a moment after it is stopped
                 shutil.rmtree(parts, ignore_errors=True)
                 if not parts.exists():
@@ -3026,6 +3029,8 @@ def business(cfg: dict):
     if SHARED or "share" in cfg or not (a.ROOT / "silvades_hub.py").exists():
         return None
     return importlib.import_module("silvades_hub")
+
+
 
 
 def myapps(cfg: dict):
@@ -3337,7 +3342,7 @@ class Desk(BaseHTTPRequestHandler):
             body = json.loads(raw or b"{}")
             if not isinstance(body, dict):
                 raise ValueError("expected a JSON object")
-            if self.path.startswith('/api/studio/'):
+            if self.path.startswith('/api/studio/') and 'studio' not in hidden(Desk.cfg):
                 rid = str(body.get('id', ''))
                 if self.path == '/api/studio/start':
                     return self.reply(200, studio.create(body.get('brief') or {}, str(body.get('mime', ''))))
@@ -3538,6 +3543,12 @@ def running_desk() -> str:
         with a._NO_PROXY.open(request, timeout=2) as r:
             r.read()
         return f"http://127.0.0.1:{st['port']}/#{st['token']}"
+    except urllib.error.HTTPError:  # it was updated and is closing: wait for its port, so this start keeps the address
+        for _ in range(40):
+            if not a.port_open(st["port"]):
+                break
+            time.sleep(0.1)
+        return ""
     except (OSError, ValueError, KeyError):
         return ""
 

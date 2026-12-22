@@ -233,7 +233,7 @@ h3{font-size:14px;margin:0 0 6px;color:var(--ink2);font-weight:600}.muted{color:
 .grid{display:grid;gap:12px;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr))}
 table{border-collapse:collapse;width:100%}th,td{text-align:left;padding:6px 8px;border-bottom:1px solid var(--grid);vertical-align:top}
 th{color:var(--ink2);font-weight:600;font-size:13px}.num{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
-.barcell{width:30%;min-width:40px;vertical-align:middle}td:first-child{overflow-wrap:anywhere}.bar{display:block;height:8px;border-radius:4px;background:var(--series);opacity:.75}
+.day{white-space:nowrap}.barcell{width:30%;min-width:40px;vertical-align:middle}td:first-child{overflow-wrap:anywhere}.bar{display:block;height:8px;border-radius:4px;background:var(--series);opacity:.75}
 .say{font-size:16px;list-style:none;padding:0}.say li{margin:8px 0}details{margin-top:20px}summary{cursor:pointer;font-weight:600;padding:4px 0}
 .embedded h1{display:none}.embedded main{padding:0 1px 24px}
 tr.few td{color:var(--muted)}tr.few .bar{opacity:.25}.clip{max-width:420px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -257,7 +257,7 @@ def html(r):
         if not rows:
             return f'<div class="card"><h3>{e(title)}</h3><p class="muted small">{e(empty)}</p></div>'
         most = max(row[2] for row in rows) or 1
-        body = "".join(f'<tr{" class=few" if few else ""}><td>{e(k)}</td><td class="num">{int(n)}</td><td class="num">{float(m):.2f}x</td>'
+        body = "".join(f'<tr{" class=few" if few else ""}><td{"" if label == "Hashtag" else " class=day"}>{e(k)}</td><td class="num">{int(n)}</td><td class="num">{float(m):.2f}x</td>'
                        f'<td class="barcell"><span class="bar" style="width:{100 * float(m) / most:.0f}%"></span></td></tr>' for k, n, m, few in rows)
         return (f'<div class="card"><h3>{e(title)}</h3><div class="scroll"><table><tr><th>{e(label)}</th><th class="num">Posts</th>'
                 f'<th class="num">Typical</th><th></th></tr>{body}</table></div></div>')

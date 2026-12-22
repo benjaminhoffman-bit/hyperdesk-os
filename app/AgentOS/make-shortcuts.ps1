@@ -53,9 +53,9 @@ function Link($path, $script, $text, $ico = $icon) {
   "ok  $path"
 }
 foreach ($dir in @($start, $desktop)) {
-  Link "$dir\HyperDesk.lnk" 'hyperdesk.pyw' 'HyperDesk by SILVADES: agents, models, projects and services in one window'
+  Link "$dir\HyperDesk.lnk" 'hyperdesk.pyw' 'HyperDesk by SILVADES: an AI desktop that runs on this PC'
   Link "$dir\HyperDesk Home Base.lnk" 'homebase.pyw' 'HyperDesk Home Base (the compact Windows app)'
-  Link "$dir\HyperDesk Game Mode.lnk" 'gamemode.pyw' 'HyperDesk Game Mode: close all but Discord, music and games' "$here\assets\gamemode.ico"
+  Link "$dir\HyperDesk Game Mode.lnk" 'gamemode.pyw' 'HyperDesk Game Mode: closes the apps you tick before a game' "$here\assets\gamemode.ico"
 }
 Link "$start\HyperDesk Lights.lnk" 'lights.pyw' 'HyperDesk Lights: one color for the RGB OpenRGB reaches'
 [AppId]::Set("$start\HyperDesk.lnk", 'SILVADES.HyperDesk')

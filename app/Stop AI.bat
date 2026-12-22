@@ -11,7 +11,7 @@ taskkill /f /t /im ollama.exe >nul 2>&1
 rem Then anything running from this install's AgentOS folder: HyperDesk, Home Base, their jobs, the voice worker.
 rem The folder comes in HD_ROOT so an apostrophe in the path cannot break the quoting. Twice, so nothing a dying
 rem parent was about to spawn survives. Plus the ffmpeg they started (Quick edit), never other children (a browser).
-for %%i in (1 2) do "%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -Command "$r = (Join-Path $env:HD_ROOT 'AgentOS').ToLower(); $all = @(Get-CimInstance Win32_Process); $ours = @($all | Where-Object { $_.ProcessId -ne $PID -and $_.CommandLine -and $_.CommandLine.ToLower().Contains($r) } | ForEach-Object { $_.ProcessId }); $all | Where-Object { $ours -contains $_.ProcessId -or ($ours -contains $_.ParentProcessId -and $_.Name -match '^ff(mpeg|probe)\.exe$') } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }"
+for %%i in (1 2) do "%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -Command "$r = (Join-Path $env:HD_ROOT 'AgentOS').ToLower(); $all = @(Get-CimInstance Win32_Process); $ours = @($all | Where-Object { $_.Name -match '^pythonw?\.exe$' -and $_.CommandLine -and $_.CommandLine.ToLower().Contains($r) } | ForEach-Object { $_.ProcessId }); $all | Where-Object { $ours -contains $_.ProcessId -or ($ours -contains $_.ParentProcessId -and $_.Name -match '^ff(mpeg|probe)\.exe$') } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }"
 echo.
 echo AI stopped. Open HyperDesk to start it again.
 timeout /t 5 >nul

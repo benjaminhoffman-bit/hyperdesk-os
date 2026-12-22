@@ -22,9 +22,8 @@ Install
 
 The installer sets up Python 3.12 and Ollama for your Windows user only,
 through winget, and accepts their license terms for you. It needs no admin
-rights. Then it downloads one model of about
-7 GB, makes your shortcuts and opens HyperDesk. It installs into
-%LOCALAPPDATA%\HyperDesk.
+rights. Then it downloads one model of about 7 GB, makes your shortcuts and
+opens HyperDesk. It installs into %LOCALAPPDATA%\HyperDesk.
 
 
 What works out of the box
@@ -34,7 +33,8 @@ What works out of the box
 - What the AI knows: notes you save, which HyperDesk uses in its answers.
 - Post trends: drop in an export of your posts from TikTok Studio,
   YouTube Studio or Meta Business Suite to see which hashtags, days and
-  times did best. The page shows how to get the file. It stays on this PC.
+  times did best (YouTube's file has no times of day). The page shows how
+  to get the file. It stays on this PC.
 - Game Mode (Start menu): before a game, asks the apps you tick to close
   (each one can ask you to save first) and stops the local AI.
 
@@ -64,10 +64,11 @@ came from HyperDesk and which ad, nothing about you.
 
 Uninstall
 ---------
-Start menu, Uninstall HyperDesk. Or run Uninstall.cmd in %LOCALAPPDATA%\HyperDesk.
-It removes HyperDesk and everything in that folder, including the files and
-videos it made in workspace\files and workspace\videos. It tells you how to remove Ollama, Python and the
-model too, if nothing else uses them.
+Start menu, Uninstall HyperDesk. Or run Uninstall.cmd in
+%LOCALAPPDATA%\HyperDesk. It removes HyperDesk and everything in that folder:
+your chats, your saved notes, and the files and videos in workspace\files and
+workspace\videos. Move what you want to keep first. It tells you how to
+remove Ollama, Python and the model too, if nothing else uses them.
 
 
 License

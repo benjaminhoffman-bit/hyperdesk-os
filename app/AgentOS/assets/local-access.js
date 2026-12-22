@@ -46,6 +46,7 @@ VIEWS.models.render = async function() {
     <label class="access-switch" id="web-also" hidden><span><strong>Also for the unrestricted ones</strong></span><input id="web-unrestricted" type="checkbox" role="switch"></label>
     <details><summary>What gets sent?</summary><p class="small muted">A search made from your question goes to Bing, and up to two public pages are opened from this PC. Attached files, saved notes and earlier messages are never part of it. It never signs in anywhere or posts anything.</p></details></section>`);
   await loadLocalWeb();
+  if (!$('#web-enabled')) return;  // the page was left while it loaded
   for (const key of ['enabled','unrestricted']) $('#web-'+key).onchange = e => {
     const next={enabled:localWeb.enabled,unrestricted:localWeb.unrestricted}; next[key]=e.target.checked; saveLocalWeb(next);
   };

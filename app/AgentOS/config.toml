@@ -12,8 +12,10 @@ answer_model = "fast"
 
 [agents]
 # Implements level-2 and level-3 tasks. Only works once you install Claude Code and sign in to it (a Claude plan).
+# Not used in this build.
 implementer = "claude"
 # "opencode" implements on the free tier ([free]); its model, if you install opencode. See opencode.json.
+# Not used in this build.
 opencode_model = "omniroute/free"
 # Hard stop on claude -p plus codex exec calls per day. Ordinary individual use only.
 max_calls_per_day = 20

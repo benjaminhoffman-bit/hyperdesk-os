@@ -383,9 +383,6 @@ def clean(video: Path, project: Path, args) -> list[str]:
     cuts = sum(runs[k][1] != runs[k + 1][0] for k in range(len(runs) - 1)) + (runs[0][0] > 0) + \
         (runs[-1][1] < round(length * GRID))
     print(f"   {cuts} cuts: {clock(length)} -> {clock(after)}", flush=True)
-    (project / "edit_plan.json").write_text(json.dumps({
-        "commands": args.commands, "plan": plan, "stale": stale, "cuts": cuts, "before": length, "after": after,
-        "runs": [[s / GRID, e / GRID, f] for s, e, f in runs]}, indent=1), encoding="utf-8")
 
     made = []
     for out, vf, rate in outputs(video, project, args.target, args.frame, fps):
@@ -393,6 +390,10 @@ def clean(video: Path, project: Path, args) -> list[str]:
         print(f"\n=== {out.name} ===\n   encoder: {'NVENC (GPU)' if enc is NVENC else 'libx264 (CPU)'}", flush=True)
         render(video, runs, (plan["transition"], t), vf, rate, audio, out, enc)
         made.append(str(out))
+    # after the videos: a stopped edit must not change what My edits says about the finished one
+    (project / "edit_plan.json").write_text(json.dumps({
+        "commands": args.commands, "plan": plan, "stale": stale, "cuts": cuts, "before": length, "after": after,
+        "runs": [[s / GRID, e / GRID, f] for s, e, f in runs]}, indent=1), encoding="utf-8")
     return made
 
 
